@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "outDir": "./dist",
+    "rootDir": "./src",
+    "types": ["node"],
+    "paths": {
+      "@agentic-box/core": ["./src/index.ts"],
+      "@agentic-box/core/_shims": ["./src/shims/shims-node.ts"],
+      "@agentic-box/core/_shims/config": ["./src/shims/config-node.ts"]
+    }
+  },
+  "include": ["src/**/*.ts"]
+}

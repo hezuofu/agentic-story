@@ -1,0 +1,15 @@
+{
+  "name": "agentic-studio",
+  "private": true,
+  "workspaces": ["packages/*", "apps/*"],
+  "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "build-check": "npm run build-check --workspaces --if-present",
+    "test": "npm test --workspaces --if-present",
+    "test:core": "npm run test:core --workspace @agentic-box/core",
+    "test:sandbox": "npm run test:sandbox --workspace @agentic-box/core"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

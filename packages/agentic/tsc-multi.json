@@ -1,0 +1,7 @@
+{
+  "targets": [
+    { "extname": ".js", "module": "commonjs", "moduleResolution": "bundler" },
+    { "extname": ".mjs", "module": "esnext" }
+  ],
+  "projects": ["tsconfig.build.json"]
+}
