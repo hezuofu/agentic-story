@@ -2,8 +2,8 @@
 
 This repository uses npm workspaces:
 
-- [`packages/agent-core`](packages/agent-core): the reusable `@agentic-box/core` framework.
-- [`apps/theater`](apps/theater): the AI theater application workspace, reserved for business code.
+- [`packages/agentic`](packages/agentic): the reusable `@agentic-box/core` framework.
+- [`apps`](apps): the `@agentic-box/theater` application workspace, including its frontend, backend, and database migrations.
 
 Applications depend on the core through its public exports; the core does not
 depend on application code. Install once from the repository root with `npm ci`.

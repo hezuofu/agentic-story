@@ -1,0 +1,75 @@
+# 剧场工作台
+
+开发环境默认使用 PGlite，在进程内运行 PostgreSQL，数据存放于 `apps/.tmp/postgres`。`STORY_DB_DIR` 可指定其他目录。工作台启动时自动应用迁移。同一个数据目录由一个进程独占，使用账号管理命令时先停止工作台。
+
+剧场 workspace 位于 `apps/`，包名 `@agentic-box/theater` 不变。旧工作目录升级时，停掉仍使用 `apps/story` 的进程，保留原 `.tmp` 下的数据库与媒体，并更新指向旧目录的 `STORY_DB_DIR`、`STORY_MEDIA_DIR` 和自定义启动命令。直接启动的入口是 `apps/backend/dist/server.js`。
+
+`frontend/src` 存放浏览器 TypeScript，`frontend/public` 存放 CSS。`backend/src` 存放 Express 页面渲染、API、业务服务和后台任务。两端独立编译到各自的 `dist` 目录，由 Express 同源提供页面、前端资源和 API。数据库迁移集中在 `db/migrations`。 Web 和未来的桌面端共用这套页面和 API。桌面外壳可加载同一个工作台地址。
+
+```powershell
+npm install
+npm run build -w @agentic-box/theater
+$env:STORY_ACCOUNT_PASSWORD_FILE = 'C:\private\story-password.txt'
+npm run migrate -w @agentic-box/theater
+npm run account -w @agentic-box/theater -- owner@example.com
+Remove-Item Env:STORY_ACCOUNT_PASSWORD_FILE
+npm start -w @agentic-box/theater
+```
+
+密码文件应位于仓库外，内容为至少 12 个字符的密码。默认地址为 `http://127.0.0.1:4100`。如调整 `PORT` 或绑定 `STORY_HOST`，可用 `STORY_ORIGIN` 声明浏览器实际使用的同源地址。
+
+生产提供 `DATABASE_URL`、`NODE_ENV=production` 和 HTTPS `STORY_ORIGIN`，通过 TLS 反向代理暴露应用。设置好数据库及代理后，先用账号命令创建个人工作区。已有书籍库的升级见 [迁移说明](db/migrations/README.md)。
+
+浏览器会话通过 HttpOnly Cookie 鉴权。`GET /api/projects` 列出当前工作区的项目，`GET /api/projects/:id` 查询项目，`POST /api/projects` 接受 JSON `name` 并写入审计。写请求携带与 `STORY_ORIGIN` 一致的 `Origin`。
+
+书库支持粘贴纯文本或 Markdown 原文、查看章节与版本、保存章节修订、采用旧版本，以及从当前版本创建改编。章节结构报告在本地计算。旧改编如果没有真实的逐章修订记录，工作台标记为无快照。
+
+API 位于 `/api/books`。导入接受 `title` 和 `text`。章节修订提交至 `/:id/chapters/:chapter`，接受当前版本 `expected` 与新正文 `content`。`/:id/adopt` 接受目标 `version` 和旧的 `expected`。`/:id/adapt` 接受 `version`、`name` 和请求 UUID `key`，相同参数和 `key` 的重试返回同一项目。项目详情的 `source` 包含冻结的章节内容与修订 ID。
+
+写作工作台支持剧本导入、故事圣经、大纲、剧本草稿及人工采用。配置 `STORY_TEXT_MODEL`、`STORY_TEXT_PROTOCOL`（`compatible` 或 `anthropic`）、`STORY_TEXT_BASE_URL` 和 `STORY_TEXT_API_KEY` 后可使用写作助理。`POST /api/projects/:id/writing/chat` 接受 `message`，`stream: true` 返回 NDJSON 的 `delta`、`done` 或 `error`。页面刷新会恢复已提交的对话。写作工具只能提交待审核稿件。
+
+项目的制作页面支持新建剧集、维护制作实体、按剧本场次拆分和调整镜头。当前分镜由用户显式采用，重复拆分生成独立版本。编辑器支持编辑场次和镜头的结构化 JSON。
+
+在分集页，可在场次末尾新增镜头、在场内上下移动镜头，或确认后移除镜头。每次操作生成独立草稿，场次至少保留一镜，分镜最多 250 镜。结构草稿（包括提交结构化 JSON）不会按镜头编号继承已采用素材、候选或生成任务。原版记录和已有时间线保持不变；采用草稿后，可重新为镜头选择素材，并在时间线页面显式更新画面轨。
+
+媒体与成片需要 `ffmpeg` 和 `ffprobe` 在 PATH 中，也可设置 `FFMPEG_PATH`、`FFPROBE_PATH`。上传和生成素材保存在 `STORY_MEDIA_DIR`，本地默认 `apps/.tmp/media`。生成设置包括 `STORY_MEDIA_BASE_URL`、`STORY_MEDIA_API_KEY`、`STORY_IMAGE_MODEL`、`STORY_VIDEO_MODEL`、`STORY_AUDIO_MODEL`。Agnes Video 2.5 Flash 的文生视频模式设置 `STORY_VIDEO_PROTOCOL=agnes` 和 `STORY_VIDEO_MODEL=agnes-video-2.5-flash`。远程结果另有下载域名时通过 `STORY_MEDIA_RESULT_HOSTS` 配置。`STORY_MEDIA_DAILY_LIMIT` 默认每天每工作区 8 次供应商调用。
+
+设置 `STORY_LOCAL_ENGLISH_TTS=1` 可使用带 `flite` 滤镜的 FFmpeg 生成英文旁白。配置远程音频模型后，音频任务走远程适配器。
+
+首页可导入剧本或按创作构想生成草稿。创作参数包含风格、画幅和集数。导入多集剧本时，`第 1 集：标题` 或 `Episode 1: Title` 这样的行会分出对应的分集草稿。剧本大纲内可以切换分集、修改草稿和确认版本。管理员可在项目概览设置工作区精选。
+
+在资产库将上传图片绑定为角色、场景、道具或造型的候选，审核后采用。分集视频中拆分及编辑分镜，采用分镜后可单镜或批量提交生成、重试并采用产物。支持参考图的供应商适配器会收到任务提交时已经采用的素材文件。通用 HTTP 适配器可用 `STORY_IMAGE_REFERENCE_FIELD` 或 `STORY_VIDEO_REFERENCE_FIELD` 指定对方接收 data URL 数组的 JSON 字段。
+
+首次从已采用的镜头创建时间线时，优先使用视频，其次使用参考图；已采用的独立镜头音频按镜头起点排列，长音频在镜头边界截断，短音频结束后留白。更新轨道默认只更新画面，保留音频和字幕。勾选「用镜头音频替换现有音轨」可将整条音频轨重新按分镜排布，原时间线及其导出不变。没有已采用镜头音频时，不允许用空轨替换。预览和最终 MP4 按项目画幅输出。
+
+本地预览可设置 `STORY_DEV_LOGIN=1`，使用 `studio@localhost.test` / `AgenticStory2026` 登录独立的开发工作区。该选项仅允许本机回环地址、嵌入式数据库和非生产环境。
+
+短剧工作台按「剧本大纲 → 资产库 → 分集视频」推进。资产库按人物、地点、道具和造型筛选，候选图片经采用才成为当前资产。进入分集后，先采用分镜，再勾选或全选镜头提交已配置的媒体生成任务。所有镜头采用画面后，可创建时间线；已有时间线时，分集页的预览和 MP4 导出均使用当前保存的剪辑，不会重新导入镜头。需要同步镜头画面时，在时间线页显式更新画面轨。
+
+分集页支持直接下载镜头素材，或用「批量下载已采用素材」下载 ZIP。ZIP 按镜头编号分目录，仅含当前已采用分镜里的已采用图片、视频和音频，不含候选版本或时间线成片。
+
+镜头缩略图和「查看版本」可打开审片窗口。窗口内可切换同一镜头、同一媒体类型的已采用版本和生成候选，播放视频或音频、下载当前素材；有审核权限时可直接采用候选。
+
+已采用分镜中的每个镜头都可单独上传参考图、视频和音频（单文件上限 40 MiB）。上传者需有编辑权限，文件先进入该镜头的候选列表，不改变当前素材。审核通过后才会进入镜头下载包或后续导入的时间线；切换分镜版本后，上传候选仍归原版本。
+
+时间线支持画面重排、裁剪、音频定位与音量、字幕，以及 360×640 预览和 720×1280 MP4 导出。导出任务固定输入版本。前台可到时间线页刷新查看状态，失败后重试，完成后播放或下载。
+
+工作区支持添加已有账号。管理员管理成员和配额，编辑可创建内容和草稿，审核员可采用或拒绝稿件和分镜，查看者只读。成员可切换到已加入的工作区，并在工作区页查看生成、导出和待审核通知。
+
+嵌入式备份包含数据库和媒体。先停工作台，然后在现有目录下指定两个尚未创建的新路径。
+
+```powershell
+npm run backup -w @agentic-box/theater -- C:\story-backups\backup-01
+npm run restore -w @agentic-box/theater -- C:\story-backups\backup-01 C:\story-backups\restored-01
+$env:STORY_DB_DIR = 'C:\story-backups\restored-01\database'
+$env:STORY_MEDIA_DIR = 'C:\story-backups\restored-01\media'
+npm start -w @agentic-box/theater
+```
+
+```powershell
+npm test -w @agentic-box/theater
+npx playwright install chromium
+npm run test:e2e -w @agentic-box/theater
+```
+
+设置 `STORY_TEST_POSTGRES` 可同时在独立测试 PostgreSQL 中验证迁移，测试会创建并清理独立 schema。
