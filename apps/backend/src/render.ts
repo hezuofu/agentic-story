@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import type { Database, Queries } from './db.js';
+import { maintainJobLease } from './job-lease.js';
 import { LocalMediaStore } from './media-store.js';
 import type { Export, MediaClip, Tracks } from './timeline.js';
 
@@ -27,10 +28,12 @@ async function renderMp4(db: Queries, store: LocalMediaStore, job: Export) {
     const { rows: [asset] } = await db.query<{ kind: string; storage_key: string }>(`SELECT kind, storage_key FROM story_media_assets
       WHERE workspace_id = $1 AND project_id = $2 AND id = $3 AND version = $4`, [job.workspace_id, job.project_id, clip.asset, clip.version]);
     if (!asset) throw new Error('Media version missing');
-    return { ...asset, path: store.path(asset.storage_key) };
+    return { ...asset, path: await store.localPath(asset.storage_key) };
   };
-  const clips = await Promise.all(tracks.video.map(input));
-  const audio = await Promise.all(tracks.audio.map(input));
+  const clips: Awaited<ReturnType<typeof input>>[] = [];
+  const audio: typeof clips = [];
+  for (const clip of tracks.video) clips.push(await input(clip));
+  for (const clip of tracks.audio) audio.push(await input(clip));
   const tempRoot = await realpath(tmpdir());
   const work = await mkdtemp(join(tempRoot, 'story-render-'));
   try {
@@ -63,9 +66,7 @@ async function renderMp4(db: Queries, store: LocalMediaStore, job: Export) {
       '-movflags', '+faststart', '-f', 'mp4', output);
     await execute(process.env.FFMPEG_PATH ?? 'ffmpeg', args, { timeout: 240_000, maxBuffer: 256_000, windowsHide: true });
     const content = await readFile(output);
-    const key = await store.put(content);
-    await store.inspect(key, 'video', 'video/mp4');
-    return key;
+    return await store.putVerified(content, 'video', 'video/mp4');
   } finally {
     if (dirname(work) === tempRoot && basename(work).startsWith('story-render-')) await rm(work, { recursive: true, force: true });
   }
@@ -84,13 +85,16 @@ export async function runExportJob(db: Database, store: LocalMediaStore) {
     return candidate;
   });
   if (!job) return false;
+  const keys = [job.workspace_id, job.project_id, job.episode_id, job.id, lease];
+  const stopRenewing = maintainJobLease(() => db.query(`UPDATE story_exports SET lease_until = now() + interval '5 minutes'
+    WHERE workspace_id = $1 AND project_id = $2 AND episode_id = $3 AND id = $4 AND lease = $5`, keys));
   let storage: string | null = null;
   try { storage = await renderMp4(db, store, job); } catch (error) {
     console.error('Story render failed', { id: job.id, code: (error as NodeJS.ErrnoException)?.code });
-  }
+  } finally { await stopRenewing(); }
   await db.query(`UPDATE story_exports SET status = $6, storage_key = $7, error = $8, lease = NULL, lease_until = NULL
     WHERE workspace_id = $1 AND project_id = $2 AND episode_id = $3 AND id = $4 AND lease = $5`,
-  [job.workspace_id, job.project_id, job.episode_id, job.id, lease, storage ? 'succeeded' : 'failed', storage, storage ? null : '渲染失败，请检查素材和 FFmpeg']);
+  [...keys, storage ? 'succeeded' : 'failed', storage, storage ? null : '渲染失败，请检查素材和 FFmpeg']);
   return true;
 }
 

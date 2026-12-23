@@ -1,19 +1,19 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { expect, it } from 'vitest';
 import { provisionAccount, sessionIdentity, startSession } from '../backend/src/accounts.js';
-import { backupEmbedded, restoreEmbedded } from '../backend/src/backup.js';
+import { backupEmbedded, restoreEmbedded, verifyRestoredMedia } from '../backend/src/backup.js';
 import { createApp } from '../backend/src/app.js';
 import { embeddedDatabase, migrate } from '../backend/src/db.js';
 import { changeJob, enqueueMedia, mediaList, runMediaJob, uploadMedia } from '../backend/src/media.js';
 import { configuredMediaProvider, ProviderRejected, type MediaProvider } from '../backend/src/media-provider.js';
-import { LocalMediaStore } from '../backend/src/media-store.js';
+import { LocalMediaStore, MediaStoreUnavailable } from '../backend/src/media-store.js';
 import { adoptBoard, createBoard, createEpisode } from '../backend/src/production.js';
 import { runExportJob } from '../backend/src/render.js';
 import { enqueueExport, getExport, parseTracks, saveTimeline } from '../backend/src/timeline.js';
@@ -58,7 +58,17 @@ it('recovers media attempts and renders pinned footage, mixed audio and subtitle
     await db.query('UPDATE story_generation_jobs SET next_run = now() WHERE id = $1', [job.id]);
     await db.end();
     db = await embeddedDatabase(join(root, 'database'));
+    const unavailable = new class extends LocalMediaStore {
+      override async put(): Promise<string> { throw new MediaStoreUnavailable('fixture outage'); }
+    }(store.directory);
+    await runMediaJob(db, unavailable, provider, 3);
+    const afterOutage = await mediaList(db, actor, project);
+    expect(afterOutage.jobs[0]).toMatchObject({ status: 'running', remote_id: 'remote-task' });
+    expect(afterOutage.assets).toHaveLength(0);
+    expect(submitted).toBe(2);
+    await db.query('UPDATE story_generation_jobs SET next_run = now() WHERE id = $1', [job.id]);
     await runMediaJob(db, store, provider, 3);
+    expect(submitted).toBe(2);
     expect((await db.query('SELECT status FROM story_generation_attempts WHERE job_id = $1 ORDER BY number', [job.id])).rows.map((row) => row.status)).toEqual(['failed', 'succeeded']);
     await db.query('UPDATE story_workspaces SET media_daily_limit = 3 WHERE id = $1', [actor.workspace_id]);
     await enqueueMedia(db, actor, project, provider, { ...input, key: randomUUID() }, 'parallel-1');
@@ -68,6 +78,28 @@ it('recovers media attempts and renders pinned footage, mixed audio and subtitle
     const quota = await db.query('SELECT count(*)::int AS total FROM story_generation_attempts WHERE workspace_id = $1', [actor.workspace_id]);
     expect(quota.rows[0].total).toBe(3);
     const [image] = (await mediaList(db, actor, project)).assets;
+    await db.query('UPDATE story_workspaces SET media_daily_limit = 4 WHERE id = $1', [actor.workspace_id]);
+    let uncertainSubmissions = 0;
+    const uncertain: MediaProvider = { ...provider, id: 'uncertain-fixture',
+      async submit() { uncertainSubmissions++; throw new Error('lost submit response'); },
+      async poll(_kind, id) {
+        expect(id).toBe('recovered-task');
+        return { state: 'ready', mime: 'image/png', bytes: png };
+      },
+    };
+    const ambiguous = await enqueueMedia(db, actor, project, uncertain, { ...input, key: randomUUID() }, 'ambiguous');
+    await runMediaJob(db, store, uncertain, 4);
+    expect((await mediaList(db, actor, project)).jobs.find(({ id }) => id === ambiguous.id)?.status).toBe('needs_review');
+    await db.query(`UPDATE story_generation_jobs SET status = 'submitting', lease = 'lost',
+      lease_until = now() - interval '1 minute' WHERE id = $1`, [ambiguous.id]);
+    expect(await runMediaJob(db, store, uncertain, 4)).toBe(false);
+    const notifications = await db.query(`SELECT id FROM story_notifications
+      WHERE event = 'generation.needs_review' AND subject_id = $1`, [ambiguous.id]);
+    expect(notifications.rows).toHaveLength(1);
+    await changeJob(db, actor, project, ambiguous.id, 'reconcile', 'reconcile', 'recovered-task');
+    expect(await runMediaJob(db, store, uncertain, 4)).toBe(true);
+    expect(uncertainSubmissions).toBe(1);
+    expect((await mediaList(db, actor, project)).assets.filter(({ job_id }) => job_id === ambiguous.id)).toHaveLength(1);
     const audio = await uploadMedia(db, store, actor, project, 'audio', 'Tone', 'audio/wav', await readFile(wavFile), 'upload');
     const tracks = parseTracks({ video: [{ asset: image.id, version: image.version, start: 0, duration: 2 }],
       audio: [{ asset: audio.id, version: audio.version, start: 0, at: 0.1, duration: 1, volume: 0.5 }],
@@ -80,6 +112,12 @@ it('recovers media attempts and renders pinned footage, mixed audio and subtitle
     const newTimeline = await saveTimeline(db, actor, project, episode, parseTracks({ video: [{ asset: image.id, version: 1, duration: 3 }] }), timeline, 'new');
     expect(newTimeline).not.toBe(timeline);
     await expect(db.query('DELETE FROM story_media_assets WHERE id = $1 AND version = 1', [image.id])).rejects.toBeDefined();
+    const unavailableRender = new class extends LocalMediaStore {
+      override async localPath(): Promise<string> { throw new MediaStoreUnavailable('fixture outage'); }
+    }(store.directory);
+    expect(await runExportJob(db, unavailableRender)).toBe(true);
+    expect((await getExport(db, actor, project, episode, preview.id)).status).toBe('failed');
+    expect(await enqueueExport(db, actor, project, episode, timeline, 'preview', 'retry')).toEqual({ id: preview.id, status: 'queued' });
     expect(await runExportJob(db, store)).toBe(true);
     expect(await runExportJob(db, store)).toBe(true);
     expect((await getExport(db, actor, project, episode, preview.id)).status).toBe('succeeded');
@@ -90,6 +128,10 @@ it('recovers media attempts and renders pinned footage, mixed audio and subtitle
     const result = JSON.parse(probe.stdout);
     expect(result.streams).toEqual(expect.arrayContaining([{ codec_name: 'h264', width: 720, height: 1280 }, { codec_name: 'aac' }, { codec_name: 'mov_text' }]));
     expect(Number(result.format.duration)).toBeCloseTo(2, 1);
+    const { stdout: cues } = await execute(process.env.FFMPEG_PATH ?? 'ffmpeg', ['-v', 'error', '-i', store.path(rendered.storage_key!),
+      '-map', '0:s:0', '-f', 'srt', 'pipe:1']);
+    expect(cues).toContain('00:00:00,250 --> 00:00:01,250');
+    expect(cues).toContain('字幕测试');
     const origin = new URL('http://127.0.0.1');
     const server = createApp(db, origin, undefined, store).listen(0, '127.0.0.1');
     try {
@@ -114,6 +156,12 @@ it('recovers media attempts and renders pinned footage, mixed audio and subtitle
     const restoredMedia = new LocalMediaStore(join(restored, 'media'));
     expect(restoredExport.storage_key).toBe(rendered.storage_key);
     expect(await restoredMedia.read(restoredExport.storage_key!)).toEqual(await store.read(rendered.storage_key!));
+    expect(await verifyRestoredMedia(db, restoredMedia)).toBeGreaterThanOrEqual(4);
+    const restoredFile = restoredMedia.path(restoredExport.storage_key!);
+    await writeFile(restoredFile, 'corrupted');
+    await expect(verifyRestoredMedia(db, restoredMedia)).rejects.toThrow('failed integrity check');
+    await unlink(restoredFile);
+    await expect(verifyRestoredMedia(db, restoredMedia)).rejects.toThrow('unreadable');
   } finally {
     await db.end().catch(() => {});
     if (root.startsWith(join(tmpdir(), 'story-render-test-'))) await rm(root, { recursive: true, force: true });

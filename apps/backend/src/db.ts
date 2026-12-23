@@ -72,8 +72,7 @@ export async function embeddedDatabase(dataDir: string): Promise<Database> {
   }
 }
 
-export async function database(): Promise<Database> {
-  const connectionString = process.env.DATABASE_URL;
+export async function database(connectionString = process.env.DATABASE_URL): Promise<Database> {
   if (connectionString) {
     const pool = new Pool({ connectionString, connectionTimeoutMillis: 5000 });
     return { ...pgQueries(pool), transaction: (work) => pgTransaction(pool, work), end: () => pool.end() };

@@ -20,6 +20,7 @@
     "@agentic-box/core": "*",
     "@ai-sdk/anthropic": "^4.0.125",
     "@ai-sdk/openai-compatible": "^3.0.109",
+    "@aws-sdk/client-s3": "^3.1194.0",
     "@electric-sql/pglite": "^0.6.3",
     "ai": "^7.1.15",
     "express": "^5.3.0",

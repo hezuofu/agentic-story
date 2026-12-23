@@ -1,7 +1,34 @@
+import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import lockfile from 'proper-lockfile';
+import type { Queries } from './db.js';
+import type { LocalMediaStore } from './media-store.js';
+
+export async function verifyRestoredMedia(db: Queries, store: LocalMediaStore) {
+  let after = '';
+  let checked = 0;
+  for (;;) {
+    const { rows } = await db.query<{ storage_key: string }>(`SELECT storage_key FROM (
+      SELECT storage_key FROM story_media_assets WHERE storage_key > $1
+      UNION SELECT storage_key FROM story_exports WHERE storage_key > $1 AND status = 'succeeded'
+    ) AS objects ORDER BY storage_key LIMIT 256`, [after]);
+    if (!rows.length) return checked;
+    for (const { storage_key: key } of rows) {
+      const hash = createHash('sha256');
+      try {
+        for await (const chunk of createReadStream(await store.localPath(key))) hash.update(chunk);
+      } catch (error) {
+        throw new Error(`Restored media is unreadable: ${key}`, { cause: error });
+      }
+      if (hash.digest('hex') !== key) throw new Error(`Restored media failed integrity check: ${key}`);
+      checked++;
+      after = key;
+    }
+  }
+}
 
 function contains(parent: string, child: string) {
   const path = relative(parent, child);

@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export type MediaKind = 'image' | 'video' | 'audio';
+export class MediaStoreUnavailable extends Error {}
 export const mediaLimit = 40 * 1024 * 1024;
 const allowedTypes: Record<MediaKind, string[]> = {
   image: ['image/png', 'image/jpeg', 'image/webp'], video: ['video/mp4', 'video/webm'], audio: ['audio/mpeg', 'audio/wav', 'audio/mp4', 'audio/ogg'],
@@ -43,14 +44,16 @@ export class LocalMediaStore {
     return key;
   }
 
-  read(key: string) { return readFile(this.path(key)); }
+  async localPath(key: string) { return this.path(key); }
+
+  async read(key: string) { return readFile(await this.localPath(key)); }
 
   putVerified(bytes: Uint8Array, kind: MediaKind, mime: string) {
     return this.put(bytes, (path) => this.inspectPath(path, kind, mime));
   }
 
-  inspect(key: string, kind: MediaKind, mime: string) {
-    return this.inspectPath(this.path(key), kind, mime);
+  async inspect(key: string, kind: MediaKind, mime: string) {
+    return this.inspectPath(await this.localPath(key), kind, mime);
   }
 
   private async inspectPath(path: string, kind: MediaKind, mime: string) {

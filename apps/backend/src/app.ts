@@ -8,7 +8,7 @@ import { bookRoutes, sourcePanel } from './book-pages.js';
 import { adaptationSource } from './books.js';
 import { mediaRoutes } from './media-pages.js';
 import type { MediaProvider } from './media-provider.js';
-import { LocalMediaStore } from './media-store.js';
+import { LocalMediaStore, MediaStoreUnavailable } from './media-store.js';
 import type { Database } from './db.js';
 import { createProject, featuredProjects, getProject, listProjects } from './projects.js';
 import { productionRoutes } from './production-pages.js';
@@ -183,6 +183,8 @@ export function createApp(db: Database, origin: URL, textModel?: Model, mediaSto
   const handleError: ErrorRequestHandler = (error, request, response, next) => {
     if (response.headersSent) return next(error);
     if (error instanceof WritingError) return problem(request, response, error.status, error.message);
+    if (error instanceof MediaStoreUnavailable) return problem(request, response, 503, '媒体存储暂不可用，请稍后重试');
+    if (error?.code === 'ENOENT' && error?.status === 404) return problem(request, response, 404, '媒体文件不存在');
     const status = error?.status;
     if (status === 400 || status === 413 || status === 415) return problem(request, response, status, '请求内容无效');
     console.error('Story request failed', { requestId: response.locals.requestId, code: error?.code });

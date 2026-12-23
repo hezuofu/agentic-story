@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rename, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rename, rm, unlink } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,15 +10,22 @@ import { expect, request, test } from '@playwright/test';
 import { unzipSync } from 'fflate';
 import { provisionAccount } from '../backend/src/accounts.js';
 import { createApp } from '../backend/src/app.js';
+import { verifyRestoredMedia } from '../backend/src/backup.js';
 import { embeddedDatabase, migrate } from '../backend/src/db.js';
 import { runMediaJob } from '../backend/src/media.js';
 import { ProviderRejected, type MediaProvider } from '../backend/src/media-provider.js';
 import { LocalMediaStore } from '../backend/src/media-store.js';
+import { configuredMediaStore, S3MediaStore } from '../backend/src/media-store-s3.js';
 import { runExportJob } from '../backend/src/render.js';
 
 test('reviews episode scripts and shot candidates, then exports a playable MP4', async ({ page }, testInfo) => {
   const directory = await mkdtemp(join(tmpdir(), 'story-ui-'));
-  const store = new LocalMediaStore(directory);
+  const useS3 = process.env.STORY_TEST_S3 === '1';
+  const testPrefix = (process.env.STORY_S3_PREFIX ?? 'story-media').replace(/[/]+$/, '');
+  const runPrefix = `${testPrefix}/e2e-${randomUUID()}`;
+  const store = useS3 ? configuredMediaStore({ ...process.env, STORY_S3_CACHE_DIR: directory,
+    STORY_S3_PREFIX: runPrefix }) : new LocalMediaStore(directory);
+  if (useS3 && !(store instanceof S3MediaStore)) throw new Error('STORY_TEST_S3 requires STORY_S3_BUCKET');
   const db = await embeddedDatabase('memory://');
   const origin = new URL('http://127.0.0.1');
   const { stdout: png } = await promisify(execFile)(process.env.FFMPEG_PATH ?? 'ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=orange:s=64x64',
@@ -111,6 +118,10 @@ test('reviews episode scripts and shot candidates, then exports a playable MP4',
     const { media: { jobs: [job] } } = await getEpisode();
     const { jobs: [duplicate] } = await (await post(`${episodePath}/generation`, payload)).json();
     expect(duplicate).toEqual({ id: job.id, created: false });
+    if (useS3) {
+      const { rows } = await db.query<{ storage_key: string }>('SELECT DISTINCT storage_key FROM story_media_assets');
+      for (const row of rows) await unlink(store.path(row.storage_key));
+    }
     await runMediaJob(db, store, provider, 8);
     await page.reload();
     await page.getByRole('button', { name: '重试', exact: true }).click();
@@ -244,7 +255,9 @@ test('reviews episode scripts and shot candidates, then exports a playable MP4',
     const mediaPath = store.path(source.storage_key);
     await rename(mediaPath, `${mediaPath}.test-missing`);
     try {
-      expect((await page.request.get(zipUrl)).status()).toBe(409);
+      const response = await page.request.get(zipUrl);
+      expect(response.status()).toBe(useS3 ? 200 : 409);
+      if (useS3) expect(await response.body()).not.toHaveLength(0);
     } finally {
       await rename(`${mediaPath}.test-missing`, mediaPath);
     }
@@ -278,6 +291,10 @@ test('reviews episode scripts and shot candidates, then exports a playable MP4',
     expect(timeline.tracks).toEqual({ ...imported.tracks, subtitles: manual.subtitles });
     await page.getByRole('link', { name: '返回分镜' }).click();
     await page.getByRole('button', { name: '生成预览' }).click();
+    if (useS3) {
+      const { rows } = await db.query<{ storage_key: string }>('SELECT DISTINCT storage_key FROM story_media_assets');
+      for (const row of rows) await rm(store.path(row.storage_key), { force: true });
+    }
     expect(await runExportJob(db, store)).toBe(true);
     await page.reload();
     await expect(page.locator('video').first()).toBeVisible();
@@ -289,6 +306,13 @@ test('reviews episode scripts and shot candidates, then exports a playable MP4',
     const download = page.locator('li:target').getByRole('link', { name: '下载 MP4' });
     await expect(download).toBeVisible();
     const exportUrl = new URL((await download.getAttribute('href'))!, origin).href;
+    if (useS3) {
+      const { rows: [row] } = await db.query<{ storage_key: string }>("SELECT storage_key FROM story_exports WHERE mode = 'final' AND storage_key IS NOT NULL");
+      await unlink(store.path(row.storage_key));
+    }
+    const range = await page.request.get(exportUrl, { headers: { Range: 'bytes=4-7' } });
+    expect(range.status()).toBe(206);
+    expect((await range.body()).toString()).toBe('ftyp');
     const file = await page.request.get(exportUrl);
     expect(file.headers()['content-type']).toBe('video/mp4');
     expect((await file.body()).subarray(4, 8).toString()).toBe('ftyp');
@@ -358,6 +382,28 @@ test('reviews episode scripts and shot candidates, then exports a playable MP4',
     expect(await (await page.request.get(exportUrl)).body()).toEqual(await file.body());
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
     await page.screenshot({ path: testInfo.outputPath('shot-structure.png'), fullPage: true });
+
+    const timelinePath = `${episodePath}/timeline`;
+    await page.goto(`${origin.origin}${root}${timelinePath}`);
+    const seconds = page.locator('[data-track="video"] [data-field="duration"]').first();
+    const draftDuration = String(timeline.tracks.video[0].duration + 0.5);
+    await seconds.fill(draftDuration);
+    const winner = await post(timelinePath, { expected: timeline.id, tracks: timeline.tracks });
+    expect(winner.status()).toBe(201);
+    await page.getByRole('button', { name: '保存时间线' }).click();
+    await expect(page.getByRole('alert')).toContainText('当前修改仍保留在本页');
+    await expect(seconds).toHaveValue(draftDuration);
+    await expect(page.getByRole('link', { name: '在新标签页打开最新时间线' })).toBeVisible();
+    expect((await getTimeline()).current.id).toBe((await winner.json()).id);
+    await page.reload();
+    const saved = page.waitForResponse((response) => response.request().method() === 'POST' && response.url().endsWith(timelinePath));
+    await page.getByRole('button', { name: '保存时间线' }).click();
+    expect((await saved).status()).toBe(201);
+    await expect(page.getByRole('alert')).toBeHidden();
+    if (useS3) {
+      const coldStore = configuredMediaStore({ ...process.env, STORY_S3_CACHE_DIR: join(directory, 'restore-cache'), STORY_S3_PREFIX: runPrefix });
+      expect(await verifyRestoredMedia(db, coldStore)).toBeGreaterThan(0);
+    }
   } finally {
     await new Promise<void>((done) => server.close(() => done()));
     await db.end();

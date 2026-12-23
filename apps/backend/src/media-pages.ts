@@ -101,7 +101,7 @@ export function mediaRoutes(db: Database, store: LocalMediaStore, provider?: Med
     const number = Number(version);
     if (!Number.isSafeInteger(number) || number < 1 || number > 2147483647) throw new WritingError(404, '素材不存在');
     const found = await findAsset(db, actor(response), mediaProject, asset, number);
-    response.type(found.mime_type).sendFile(store.path(found.storage_key), { cacheControl: false, dotfiles: 'allow' }, (err) => { if (err) next(err); });
+    response.type(found.mime_type).sendFile(await store.localPath(found.storage_key), { cacheControl: false, dotfiles: 'allow' }, (err) => { if (err) next(err); });
   });
   router.post<{ mediaProject: string }>(`/api${path}/assets`, raw({ type: ['image/*', 'audio/*', 'video/*'], limit: mediaLimit }), async (request, response) => {
     if (!Buffer.isBuffer(request.body)) throw new WritingError(415, '媒体须作为二进制请求体上传');

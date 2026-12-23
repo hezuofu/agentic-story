@@ -29,17 +29,17 @@ export async function downloadShotMedia(db: Queries, store: LocalMediaStore, act
   if (rows[0].current_board !== board) throw new WritingError(409, '已采用分镜已变化，请刷新后下载');
   if (rows[0].shot_index === null) throw new WritingError(409, '当前分镜没有已采用素材');
 
-  const entries = await Promise.all(rows.map(async (row) => {
+  const entries = [];
+  for (const row of rows) {
     const suffix = extensions[row.mime_type];
     if (!suffix || row.shot_index === null) throw new WritingError(409, '素材格式不可用');
-    const path = store.path(row.storage_key);
-    const file = await stat(path).catch((error: NodeJS.ErrnoException) => {
+    const { path, file } = await store.localPath(row.storage_key).then(async (path) => ({ path, file: await stat(path) })).catch((error: NodeJS.ErrnoException) => {
       if (error.code === 'ENOENT') throw new WritingError(409, '素材文件缺失，无法下载');
       throw error;
     });
     if (!file.isFile() || file.size !== Number(row.bytes)) throw new WritingError(409, '素材文件不完整，无法下载');
-    return { path, size: file.size, name: `shot-${String(row.shot_index + 1).padStart(3, '0')}/${row.kind}.${suffix}` };
-  }));
+    entries.push({ path, size: file.size, name: `shot-${String(row.shot_index + 1).padStart(3, '0')}/${row.kind}.${suffix}` });
+  }
 
   if (response.destroyed) return;
   response.set('Cache-Control', 'private, no-store').attachment(`episode-${rows[0].number}-assets.zip`);

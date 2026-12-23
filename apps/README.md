@@ -34,6 +34,16 @@ API 位于 `/api/books`。导入接受 `title` 和 `text`。章节修订提交�
 
 媒体与成片需要 `ffmpeg` 和 `ffprobe` 在 PATH 中，也可设置 `FFMPEG_PATH`、`FFPROBE_PATH`。上传和生成素材保存在 `STORY_MEDIA_DIR`，本地默认 `apps/.tmp/media`。生成设置包括 `STORY_MEDIA_BASE_URL`、`STORY_MEDIA_API_KEY`、`STORY_IMAGE_MODEL`、`STORY_VIDEO_MODEL`、`STORY_AUDIO_MODEL`。Agnes Video 2.5 Flash 的文生视频模式设置 `STORY_VIDEO_PROTOCOL=agnes` 和 `STORY_VIDEO_MODEL=agnes-video-2.5-flash`。远程结果另有下载域名时通过 `STORY_MEDIA_RESULT_HOSTS` 配置。`STORY_MEDIA_DAILY_LIMIT` 默认每天每工作区 8 次供应商调用。
 
+### S3 兼容媒体存储
+
+默认仍使用本地目录。设置 `STORY_S3_BUCKET` 切换到已创建的私有桶；`STORY_S3_PREFIX` 默认 `story-media`，`STORY_S3_REGION` 默认取 `AWS_REGION`，否则为 `us-east-1`。AWS S3 可省略 `STORY_S3_ENDPOINT`；兼容服务设置 HTTPS 端点并使用路径式访问，HTTP 仅供本机回环测试。应用使用 AWS SDK 默认凭据链，生产优先使用工作负载身份，仅授予目标前缀的 `GetObject` 和 `PutObject`。
+
+切换前停应用和任务进程，保留本地媒体与数据库备份。配置目标桶，保持 `STORY_MEDIA_DIR` 指向旧目录，构建后从仓库根目录运行 `node apps/backend/dist/admin.js media-migrate-s3`。迁移校验文件内容，不改变数据库键，也不会删除源文件；中途失败可按同一配置重跑。重启后用干净缓存核对旧素材和成片，再开放写入。切换后新增媒体只保证存在于桶中；恢复本地模式前须另行把新增对象按原键回填。
+
+`STORY_S3_CACHE_DIR` 默认 `apps/.tmp/s3-cache`，按端点、区域、桶和前缀隔离。生成参考图、ZIP 和 FFmpeg 都需要本地文件，单件上限 40 MiB；缓存总量不自动淘汰，需监控磁盘并留出成片临时空间。只在所有使用该缓存的进程停止后清理缓存。S3 模式禁止使用仅覆盖本地媒体的嵌入式备份命令；数据库和对象桶应分别备份，并成对验证恢复。
+
+用专用测试桶运行 `STORY_TEST_S3=1` 模式：配置专用 `STORY_S3_PREFIX`，并让测试身份仅能读写该前缀下的对象。在 PowerShell 设置 `$env:STORY_TEST_S3 = '1'` 后执行 `npm run test:e2e -w @agentic-box/theater -- e2e/production.spec.ts`，结束后清除此变量。每个用例在配置的前缀下创建独立的 `e2e-` 子前缀；测试后按桶的生命周期策略或运维流程清理这些对象。此回归使用固定的生成测试数据，不要求真实模型凭据。
+
 设置 `STORY_LOCAL_ENGLISH_TTS=1` 可使用带 `flite` 滤镜的 FFmpeg 生成英文旁白。配置远程音频模型后，音频任务走远程适配器。
 
 首页可导入剧本或按创作构想生成草稿。创作参数包含风格、画幅和集数。导入多集剧本时，`第 1 集：标题` 或 `Episode 1: Title` 这样的行会分出对应的分集草稿。剧本大纲内可以切换分集、修改草稿和确认版本。管理员可在项目概览设置工作区精选。
@@ -52,7 +62,7 @@ API 位于 `/api/books`。导入接受 `title` 和 `text`。章节修订提交�
 
 已采用分镜中的每个镜头都可单独上传参考图、视频和音频（单文件上限 40 MiB）。上传者需有编辑权限，文件先进入该镜头的候选列表，不改变当前素材。审核通过后才会进入镜头下载包或后续导入的时间线；切换分镜版本后，上传候选仍归原版本。
 
-时间线支持画面重排、裁剪、音频定位与音量、字幕，以及 360×640 预览和 720×1280 MP4 导出。导出任务固定输入版本。前台可到时间线页刷新查看状态，失败后重试，完成后播放或下载。
+时间线支持画面重排、裁剪、音频定位与音量、字幕，以及 360×640 预览和 720×1280 MP4 导出。导出任务固定输入版本。前台可到时间线页刷新查看状态，失败后重试，完成后播放或下载。其他成员先保存时，本页仍保留未保存的修改，可以在新标签页打开最新时间线核对并重新应用。
 
 工作区支持添加已有账号。管理员管理成员和配额，编辑可创建内容和草稿，审核员可采用或拒绝稿件和分镜，查看者只读。成员可切换到已加入的工作区，并在工作区页查看生成、导出和待审核通知。
 
@@ -66,10 +76,29 @@ $env:STORY_MEDIA_DIR = 'C:\story-backups\restored-01\media'
 npm start -w @agentic-box/theater
 ```
 
+### 部署备份恢复演练
+
+1. 暂停应用写入和任务进程。在同一停写窗口内，用 `pg_dump -Fc` 备份 PostgreSQL，并保存媒体目录快照或复制 S3 专用前缀下的对象。记录配对的数据库备份和媒体快照标识。
+2. 用 `pg_restore --exit-on-error` 将备份恢复到独立空库，同时将媒体恢复到隔离目录或 S3 测试前缀，保留原存储键。设置恢复环境的 `DATABASE_URL` 和媒体配置。使用 S3 时将 `STORY_S3_CACHE_DIR` 指向空目录。
+3. 构建后从仓库根目录运行 `node apps/backend/dist/admin.js media-verify-restore`。命令检查数据库引用的全部独立媒体对象和成功导出的成片，遇到缺失、不可读或内容不一致时返回非零退出码。
+4. 启动恢复环境，用测试账号打开历史成片，检查实际回放、字幕和下载。用部署环境的 FFmpeg 导出一份成片，核对时长、音轨定位及字幕时间点，再实测失败后的重试。
+
 ```powershell
 npm test -w @agentic-box/theater
 npx playwright install chromium
 npm run test:e2e -w @agentic-box/theater
 ```
 
-设置 `STORY_TEST_POSTGRES` 可同时在独立测试 PostgreSQL 中验证迁移，测试会创建并清理独立 schema。
+设置 `STORY_TEST_POSTGRES` 可同时在独立测试 PostgreSQL 中验证迁移、并发时间线保存及末次生成额度竞争，测试会创建并清理独立 schema。
+
+验收真实写作供应商时，先按上文设置 `STORY_TEXT_*`，再运行：
+
+```powershell
+$env:STORY_TEST_LIVE_WRITING = '1'
+npm test -w @agentic-box/theater -- tests/writing-live.test.ts
+Remove-Item Env:STORY_TEST_LIVE_WRITING
+```
+
+选用一种已配置的文本模型运行即可；`compatible` 已用 Agnes 验证，`anthropic` 默认由协议和取消回归覆盖。此测试会发起真实模型请求（可能计费），只发送固定测试文本，使用隔离的内存数据库，检查流式回复、工具生成的待审核稿件和历史恢复。常规测试默认跳过此项。
+
+验收真实媒体失败恢复时，先设置 `STORY_MEDIA_*` 和 `STORY_IMAGE_MODEL`，再设置 `$env:STORY_TEST_LIVE_MEDIA = '1'` 并运行 `npm test -w @agentic-box/theater -- tests/media-live.test.ts`。该测试要求供应商拒绝未认证请求；随后使用正常凭据重试同一任务，生成一张图片并用 FFprobe 验证。请求可能计费，结束后清除测试开关。

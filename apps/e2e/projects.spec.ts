@@ -10,7 +10,7 @@ test('signs in, creates an audited project, and protects it from another workspa
   const db = await embeddedDatabase('memory://');
   const publicOrigin = new URL('http://127.0.0.1');
   const planModel: Model = {
-    async getResponse() { return { output: [assistant('工作台回复')], usage: new Usage() }; },
+    async getResponse() { return { output: [assistant('第一场 外景 广场 白天\n剪辑师打开录像。')], usage: new Usage() }; },
     async *getStreamedResponse() {
       yield { type: 'response_started' };
       yield { type: 'output_text_delta', delta: '工作台回复' };
@@ -116,6 +116,10 @@ test('signs in, creates an audited project, and protects it from another workspa
     await expect(page).toHaveURL(/\/writing\?kind=bible$/);
     await page.getByText(/待审核/).click();
     await expect(page.getByText('一位剪辑师收到了一段没有时间戳的录像。')).toBeVisible();
+    await page.getByRole('button', { name: '生成剧本草稿', exact: true }).click();
+    await expect(page).toHaveURL(/kind=script$/);
+    await expect(page.locator('.chapter-text').filter({ hasText: '剪辑师打开录像。' })).toHaveCount(1);
+    await adoptAndProduce();
     await page.goto(`${origin}/projects/new`);
     await page.getByRole('link', { name: '导入剧本' }).click();
     await page.getByLabel('上传剧本', { exact: true }).setInputFiles({ name: '已有剧本.md', mimeType: 'text/markdown', buffer: Buffer.from('INT. ROOM - DAY\nA enters.') });

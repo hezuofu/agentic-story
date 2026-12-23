@@ -1,9 +1,18 @@
 import { once } from 'node:events';
+import { randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
+import { Pool } from 'pg';
 import { expect, it } from 'vitest';
-import { provisionAccount } from '../backend/src/accounts.js';
+import { provisionAccount, sessionIdentity, startSession } from '../backend/src/accounts.js';
 import { createApp } from '../backend/src/app.js';
-import { embeddedDatabase, migrate } from '../backend/src/db.js';
+import { database, embeddedDatabase, migrate, type Database } from '../backend/src/db.js';
+import { enqueueMedia, runMediaJob } from '../backend/src/media.js';
+import type { MediaProvider } from '../backend/src/media-provider.js';
+import { LocalMediaStore } from '../backend/src/media-store.js';
+import { adoptBoard, createBoard, createEpisode } from '../backend/src/production.js';
+import { setMember } from '../backend/src/team.js';
+import { decideDraft, importScript, revisions } from '../backend/src/writing.js';
+import { saveTimeline, timelineData } from '../backend/src/timeline.js';
 
 it('isolates reviewers and editors and keeps approval notifications unique', async () => {
   const db = await embeddedDatabase('memory://');
@@ -43,3 +52,67 @@ it('isolates reviewers and editors and keeps approval notifications unique', asy
     await db.end();
   }
 });
+
+const postgres = process.env.STORY_TEST_POSTGRES;
+it.each(postgres ? ['embedded', 'postgres'] : ['embedded'])('%s serializes concurrent timeline edits and reserves the last quota slot once', async (engine) => {
+  const schema = `story_team_${randomUUID().replace(/-/g, '')}`;
+  const admin = engine === 'postgres' ? new Pool({ connectionString: postgres }) : undefined;
+  let db: Database | undefined;
+  try {
+    if (admin) {
+      await admin.query(`CREATE SCHEMA ${schema}`);
+      const connection = new URL(postgres!);
+      connection.searchParams.set('options', `-c search_path=${schema}`);
+      db = await database(connection.href);
+    } else db = await embeddedDatabase('memory://');
+    const connection = db;
+    await migrate(connection);
+    const password = 'test-fixture-password';
+    await provisionAccount(connection, 'owner@example.test', password);
+    await provisionAccount(connection, 'editor@example.test', password);
+    const owner = (await sessionIdentity(connection, (await startSession(connection, 'owner@example.test', password))!))!;
+    const editor = (await sessionIdentity(connection, (await startSession(connection, 'editor@example.test', password))!))!;
+    await setMember(connection, owner, 'editor@example.test', 'editor', true);
+    const collaborator = { ...editor, workspace_id: owner.workspace_id, role: 'editor' as const };
+    const project = await importScript(connection, owner, 'Production', 'INT. ROOM - DAY\nA lamp lights up.', 'script');
+    const [draft] = await revisions(connection, owner.workspace_id, project, 'script');
+    await decideDraft(connection, owner, project, 'script', draft.id, '', true, 'accept');
+    const episode = await createEpisode(connection, owner, project, 'Pilot', 'episode');
+    const board = await createBoard(connection, owner, project, episode, {}, 'board');
+    await adoptBoard(connection, owner, project, episode, board, '', 'adopt');
+    const asset = randomUUID();
+    await connection.query(`INSERT INTO story_media_assets (workspace_id, project_id, id, version, kind, name, mime_type, storage_key, bytes)
+      VALUES ($1,$2,$3,1,'image','Lamp','image/png',$4,1)`, [owner.workspace_id, project, asset, 'a'.repeat(64)]);
+    const tracks = (duration: number) => ({ video: [{ asset, version: 1, start: 0, duration }], audio: [], subtitles: [] });
+    const base = await saveTimeline(connection, owner, project, episode, tracks(2), '', 'base');
+    const competing = await Promise.allSettled([saveTimeline(connection, owner, project, episode, tracks(3), base, 'owner-save'),
+      saveTimeline(connection, collaborator, project, episode, tracks(4), base, 'editor-save')]);
+    const accepted = competing.filter((item) => item.status === 'fulfilled');
+    expect(accepted).toHaveLength(1);
+    expect(competing.filter((item) => item.status === 'rejected')).toEqual([{ status: 'rejected', reason: expect.objectContaining({ status: 409 }) }]);
+    expect((await timelineData(connection, collaborator, project, episode)).current?.id).toBe(accepted[0].value);
+    expect((await connection.query('SELECT id FROM story_timelines WHERE parent_id = $1', [base])).rows).toEqual([{ id: accepted[0].value }]);
+
+    await connection.query('UPDATE story_workspaces SET media_daily_limit = 1 WHERE id = $1', [owner.workspace_id]);
+    let submissions = 0;
+    const provider: MediaProvider = { id: 'team-fixture', models: { image: 'fixture' },
+      async submit() { submissions++; return { state: 'pending', id: 'remote-job' }; },
+      async poll() { throw new Error('Not part of quota verification'); },
+    };
+    const input = { episode, board, shot: 0, kind: 'image' as const };
+    await enqueueMedia(connection, owner, project, provider, { ...input, key: randomUUID() }, 'owner-job');
+    await enqueueMedia(connection, collaborator, project, provider, { ...input, key: randomUUID() }, 'editor-job');
+    const store = new LocalMediaStore();
+    const results = await Promise.all([runMediaJob(connection, store, provider, 10), runMediaJob(connection, store, provider, 10)]);
+    expect(results.sort()).toEqual([false, true]);
+    expect(submissions).toBe(1);
+    expect((await connection.query('SELECT status FROM story_generation_jobs ORDER BY status')).rows).toEqual([{ status: 'failed' }, { status: 'running' }]);
+    expect((await connection.query('SELECT job_id FROM story_generation_attempts')).rowCount).toBe(1);
+  } finally {
+    try { await db?.end(); } finally {
+      if (admin) {
+        try { await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`); } finally { await admin.end(); }
+      }
+    }
+  }
+}, 60_000);

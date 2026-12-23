@@ -64,7 +64,9 @@ export function timelineRoutes(db: Database, store: LocalMediaStore) {
     const editing = `<form id="timeline-editor" method="post" action="${root}">${hidden('expected', result.current?.id ?? '')}${hidden('tracks', JSON.stringify(state))}
       ${track('video', '画面片段', clipFields(false))}${track('audio', '音频片段', `${clipFields(true)}<label>时间线起点（秒）<input data-field="at" type="number" min="0" step="0.001" value="0" required></label>
       <label>音量<input data-field="volume" type="number" min="0" max="2" step="0.01" value="1" required></label>`)}${track('subtitles', '字幕', '<label>内容<textarea data-field="text" required maxlength="500" rows="2"></textarea></label><label>起点（秒）<input data-field="at" type="number" min="0" step="0.001" value="0" required></label><label>时长（秒）<input data-field="duration" type="number" min="0.2" max="60" step="0.001" value="2" required></label>')}
-      <button class="primary">保存时间线</button></form><script type="module" src="/timeline.js"></script>`;
+      <button class="primary">保存时间线</button><p data-save-error role="alert" hidden></p>
+      <a data-current-timeline href="${root}" target="_blank" rel="noopener" hidden>在新标签页打开最新时间线</a>
+      </form><script type="module" src="/timeline.js"></script>`;
     const exports = result.exports.map((entry) => {
       const file = `${root}/exports/${encode(entry.id)}`;
       const label = entry.mode === 'preview' ? '预览' : '成片';
@@ -107,9 +109,10 @@ export function timelineRoutes(db: Database, store: LocalMediaStore) {
     const { editingProject: project, episode, id } = request.params;
     const render = await getExport(db, actor(response), project, episode, id);
     if (!render.storage_key) throw new WritingError(409, '导出尚未完成');
+    const file = await store.localPath(render.storage_key);
     response.type('video/mp4');
     if (request.query.download === '1') response.attachment('story.mp4');
-    return response.sendFile(store.path(render.storage_key), { cacheControl: false, dotfiles: 'allow' }, (error) => { if (error) next(error); });
+    return response.sendFile(file, { cacheControl: false, dotfiles: 'allow' }, (error) => { if (error) next(error); });
   });
   router.get<{ editingProject: string; episode: string; id: string }>(`${path}/exports/:id/captions`, async (request, response) => {
     const { editingProject: project, episode, id } = request.params;

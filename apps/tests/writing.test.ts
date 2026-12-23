@@ -86,22 +86,33 @@ function sse(event: string, data: object) {
 
 it('streams a second protocol through the same Runner and rolls back a cancelled stream', async () => {
   const project = await createProject(db, actor, 'Stream test', 'create');
-  const provider = createAnthropic({ apiKey: 'test', baseURL: 'http://example.test', fetch: async () => {
+  const provider = createAnthropic({ apiKey: 'test', baseURL: 'http://example.test', fetch: async (_url, init) => {
+    const { messages } = JSON.parse(String(init?.body));
+    const toolResult = messages.at(-1).content.find((part: { type: string }) => part.type === 'tool_result');
+    if (toolResult) expect(toolResult.tool_use_id).toBe('toolu_draft');
+    const block = toolResult ? { type: 'text', text: '' } : { type: 'tool_use', id: 'toolu_draft', name: 'propose_draft', input: {} };
+    const delta = toolResult ? { type: 'text_delta', text: 'Second protocol' }
+      : { type: 'input_json_delta', partial_json: JSON.stringify({ kind: 'script', body: 'Anthropic tool draft' }) };
     const stream = sse('message_start', { message: { id: 'msg_test', type: 'message', role: 'assistant', model: 'fixture', content: [], stop_reason: null,
       stop_sequence: null, usage: { input_tokens: 5, output_tokens: 0 } } }) +
-      sse('content_block_start', { index: 0, content_block: { type: 'text', text: '' } }) +
-      sse('content_block_delta', { index: 0, delta: { type: 'text_delta', text: 'Second protocol' } }) +
-      sse('content_block_stop', { index: 0 }) + sse('message_delta', { delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 2 } }) +
+      sse('content_block_start', { index: 0, content_block: block }) +
+      sse('content_block_delta', { index: 0, delta }) +
+      sse('content_block_stop', { index: 0 }) + sse('message_delta', { delta: { stop_reason: toolResult ? 'end_turn' : 'tool_use', stop_sequence: null }, usage: { output_tokens: 2 } }) +
       sse('message_stop', {});
     return new Response(stream, { headers: { 'content-type': 'text/event-stream' } });
   } });
   const model = textModel(provider('fixture'));
   const controller = new AbortController();
   await expect(writingTurn(db, model, actor, project.id, 'cancelled message', 'cancel', controller.signal, () => controller.abort())).rejects.toBeDefined();
+  expect(controller.signal.aborted).toBe(true);
   expect(await writingHistory(db, actor.workspace_id, project.id)).toEqual([]);
+  expect(await revisions(db, actor.workspace_id, project.id, 'script')).toEqual([]);
   const deltas: string[] = [];
   const result = await writingTurn(db, model, actor, project.id, 'stream message', 'stream', new AbortController().signal, (delta) => deltas.push(delta));
   expect(deltas.join('')).toBe('Second protocol');
   expect(result.output).toBe('Second protocol');
+  expect((await revisions(db, actor.workspace_id, project.id, 'script'))[0]).toMatchObject({
+    id: result.draftId, body: 'Anthropic tool draft', state: 'draft', current: false,
+  });
   expect(await writingHistory(db, actor.workspace_id, project.id)).toHaveLength(1);
 });

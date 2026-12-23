@@ -2,6 +2,9 @@ const editor = document.querySelector<HTMLFormElement>('#timeline-editor');
 const clipData = editor?.querySelector<HTMLInputElement>('input[name="tracks"]');
 
 if (editor && clipData) {
+  const errorMessage = editor.querySelector<HTMLElement>('[data-save-error]')!;
+  const currentLink = editor.querySelector<HTMLElement>('[data-current-timeline]')!;
+  const saveButton = editor.querySelector<HTMLButtonElement>('button[type="submit"], button.primary')!;
   const tracks = editor.querySelectorAll<HTMLElement>('[data-track]');
   const prior = JSON.parse(clipData.value) as Record<string, Array<Record<string, unknown>>>;
   for (const track of tracks) {
@@ -32,7 +35,9 @@ if (editor && clipData) {
       if (button.dataset.control === 'down' && item.nextElementSibling) item.nextElementSibling.after(item);
     });
   }
-  editor.addEventListener('submit', () => {
+  editor.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (saveButton.disabled) return;
     const snapshots: Record<string, unknown> = {};
     for (const track of tracks) {
       snapshots[track.dataset.track!] = Array.from(track.querySelectorAll('ol > li')).map((entry) => {
@@ -48,7 +53,27 @@ if (editor && clipData) {
         return item;
       });
     }
-    clipData.value = JSON.stringify(snapshots);
+    saveButton.disabled = true;
+    errorMessage.hidden = currentLink.hidden = true;
+    try {
+      const response = await fetch(`/api${new URL(editor.action).pathname}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tracks: snapshots, expected: new FormData(editor).get('expected') }),
+      });
+      if (response.status === 201) {
+        window.location.assign(editor.action);
+        return;
+      }
+      const result = await response.json().catch(() => null);
+      errorMessage.textContent = response.status === 409 ? '其他编辑已保存新的时间线，当前修改仍保留在本页。'
+        : result?.error ?? '保存失败，请重试。';
+      currentLink.hidden = response.status !== 409;
+    } catch {
+      errorMessage.textContent = '保存失败，请重试。';
+    }
+    errorMessage.hidden = false;
+    saveButton.disabled = false;
   });
 }
 

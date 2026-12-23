@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { Identity } from './accounts.js';
 import type { Database, Queries } from './db.js';
+import { maintainJobLease } from './job-lease.js';
 import { episodeBoards, requireAdoptedShot } from './production.js';
 import { ProviderRejected, type MediaProvider, type MediaResult } from './media-provider.js';
-import { LocalMediaStore, mediaType, type MediaKind } from './media-store.js';
+import { LocalMediaStore, MediaStoreUnavailable, mediaType, type MediaKind } from './media-store.js';
 import { auditWriting, WritingError } from './writing.js';
 
 type Reference = { asset_id: string; asset_version: number; name: string };
@@ -38,7 +39,10 @@ async function verifiedMedia(store: LocalMediaStore, bytes: Uint8Array, kind: Me
 }
 
 async function verifyUpload(store: LocalMediaStore, bytes: Uint8Array, kind: MediaKind, mime: string) {
-  return verifiedMedia(store, bytes, kind, mime).catch(() => { throw new WritingError(400, '无法读取该媒体文件'); });
+  return verifiedMedia(store, bytes, kind, mime).catch((error: unknown) => {
+    if (error instanceof MediaStoreUnavailable) throw error;
+    throw new WritingError(400, '无法读取该媒体文件');
+  });
 }
 
 async function insertUpload(client: Queries, keys: string[], id: string, version: number, kind: MediaKind, name: string,
@@ -199,8 +203,12 @@ export async function runMediaJob(db: Database, store: LocalMediaStore, provider
   if (!claimResult) return false;
   const { job, lease } = claimResult;
   const keys = jobKeys(job);
+  const stopRenewing = maintainJobLease(() => db.query(`UPDATE story_generation_jobs
+    SET lease_until = now() + interval '100 seconds'
+    WHERE workspace_id = $1 AND project_id = $2 AND id = $3 AND lease = $4`, [...keys, lease]));
   let result: MediaResult | undefined;
   let media: Awaited<ReturnType<typeof verifiedMedia>> | undefined;
+  let submitted = false;
   let status: string;
   let error: string | null = null;
   try {
@@ -210,8 +218,9 @@ export async function runMediaJob(db: Database, store: LocalMediaStore, provider
       const references = provider.referenceKinds?.includes(job.kind) ? await Promise.all(job.references_json.map(async (ref) => {
         const { rows: [asset] } = await db.query<Asset>(`SELECT mime_type, storage_key FROM story_media_assets
           WHERE workspace_id = $1 AND project_id = $2 AND id = $3 AND version = $4`, [job.workspace_id, job.project_id, ref.asset_id, ref.asset_version]);
-        return { name: ref.name, mime: asset.mime_type, path: store.path(asset.storage_key) };
+        return { name: ref.name, mime: asset.mime_type, path: await store.localPath(asset.storage_key) };
       })) : [];
+      submitted = true;
       result = await provider.submit(job.kind, job.model, job.prompt, `${job.id}-${job.attempts}`, {
         references, aspectRatio: job.aspect_ratio ?? undefined, seconds: job.shot_seconds ?? undefined,
       });
@@ -227,11 +236,14 @@ export async function runMediaJob(db: Database, store: LocalMediaStore, provider
     } else if (job.status === 'running') {
       status = 'running';
       error = '获取结果暂时失败，正在重试';
+    } else if (!submitted) {
+      status = 'failed';
+      error = '无法读取参考素材，未向供应商提交任务，可重试';
     } else {
       status = 'needs_review';
-      error = '提交结果未知，请核对供应商任务';
+      error = result?.state === 'ready' ? '供应商已返回结果，但未能保存可用素材，请核对供应商任务' : '提交结果未知，请核对供应商任务';
     }
-  }
+  } finally { await stopRenewing(); }
   const remote = result?.state === 'pending' ? result.id : job.remote_id;
   await db.transaction(async (client) => {
     const updated = await client.query(`UPDATE story_generation_jobs SET status = $5, lease = NULL, lease_until = NULL, remote_id = $6,

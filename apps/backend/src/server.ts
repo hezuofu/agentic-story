@@ -3,7 +3,7 @@ import { createApp } from './app.js';
 import { database, migrate } from './db.js';
 import { configuredTextModel } from './text-model.js';
 import { configuredMediaProvider } from './media-provider.js';
-import { LocalMediaStore } from './media-store.js';
+import { configuredMediaStore } from './media-store-s3.js';
 import { startMediaWorker } from './media.js';
 import { startExportWorker } from './render.js';
 import { provisionAccount } from './accounts.js';
@@ -23,7 +23,7 @@ try {
   const budget = Number(process.env.STORY_MEDIA_DAILY_LIMIT ?? '8');
   if (!Number.isSafeInteger(budget) || budget < 1 || budget > 1000) throw new Error('Invalid media daily limit');
   const provider = configuredMediaProvider();
-  const mediaStore = new LocalMediaStore();
+  const mediaStore = configuredMediaStore();
   const db = await database();
   try {
     await migrate(db);
