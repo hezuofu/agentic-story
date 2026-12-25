@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Identity } from './accounts.js';
 import type { Database, Queries } from './db.js';
 import { auditWriting, WritingError, writingText } from './writing.js';
+import { ensureConfigBaseline } from './workflow.js';
 
 export type Shot = { description: string; seconds: number; framing: string; angle: string; movement: string; dialogue: string;
   sound: string; prompt: string; negativePrompt: string; entities: string[] };
@@ -179,6 +180,21 @@ export async function createBoard(db: Database, actor: Identity, project: string
     const id = randomUUID();
     await client.query(`INSERT INTO story_board_revisions (workspace_id, project_id, episode_id, id, script_revision, parent_id, scenes)
       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)`, [...keys, id, source.id, input.parent ?? null, JSON.stringify(scenes)]);
+    // 制作配置基线与跨修订稳定镜头标识：未变化的镜头沿用父版本 key，避免重排后串镜
+    const { rows: [parentBoard] } = await client.query<{ shot_keys: string[]; scenes: Scene[] }>(
+      `SELECT shot_keys, scenes FROM story_board_revisions
+        WHERE workspace_id = $1 AND project_id = $2 AND episode_id = $3 AND id = $4`, [...keys, input.parent ?? '']);
+    const before = (parentBoard?.scenes ?? []).flatMap((scene) => scene.shots);
+    const shotKeys = scenes.flatMap((scene) => scene.shots).map((shot, index) => {
+      const previous = before[index];
+      return previous && parentBoard?.shot_keys?.[index] &&
+        (Object.keys(shot) as (keyof Shot)[]).every((field) => JSON.stringify(shot[field]) === JSON.stringify(previous[field]))
+        ? parentBoard.shot_keys[index] : `sk-${randomUUID().slice(0, 12)}`;
+    });
+    const baseline = await ensureConfigBaseline(client, actor, project, episode, source.id, request);
+    await client.query(`UPDATE story_board_revisions SET config_baseline = $4, shot_keys = $5::jsonb
+      WHERE workspace_id = $1 AND project_id = $2 AND episode_id = $3 AND id = $6`,
+    [...keys, baseline, JSON.stringify(shotKeys), id]);
     if (input.inheritUnchangedMedia && input.parent && source.scenes) {
       const previous = source.scenes.flatMap((scene) => scene.shots);
       const next = scenes.flatMap((scene) => scene.shots);

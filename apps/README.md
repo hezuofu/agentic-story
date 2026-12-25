@@ -6,7 +6,9 @@
 
 剧场 workspace 位于 `apps/`，包名 `@agentic-box/theater` 不变。旧工作目录升级时，停掉仍使用 `apps/story` 的进程，保留原 `.tmp` 下的数据库与媒体，并更新指向旧目录的 `STORY_DB_DIR`、`STORY_MEDIA_DIR` 和自定义启动命令。直接启动的入口是 `apps/backend/dist/server.js`。
 
-`frontend/src` 存放浏览器 TypeScript，`frontend/public` 存放 CSS。`backend/src` 存放 Express 页面渲染、API、业务服务和后台任务。两端独立编译到各自的 `dist` 目录，由 Express 同源提供页面、前端资源和 API。数据库迁移集中在 `db/migrations`。 Web 和未来的桌面端共用这套页面和 API。桌面外壳可加载同一个工作台地址。
+`frontend/src/` 直接存放唯一的 TypeScript 页面源码，`frontend/public/` 直接存放样式和素材。`backend/src/` 中的 `app-shell.ts` 托管工作台并重定向旧页面地址，`system-pages.ts` 仅处理登录和错误，`*-routes.ts` 承载 HTTP 接口，业务规则和任务仍放在对应服务模块。Express 同源提供 `/`、`/app.css`、`/assets/`、`/static/` 和 `/api/`；历史写入及媒体下载地址仍由既有处理器接收。浏览器和未来的桌面外壳使用同一个工作台入口。
+
+数据库迁移放在 `db/migrations/`，接口与服务测试放在 `tests/`，桌面和移动浏览器流程放在 `e2e/`，均连接同一 `createApp()`。两端独立编译到各自的 `dist/`，生成目录不是源码。设计参考、快照与压缩备份均不参与构建或托管。
 
 ```powershell
 npm install

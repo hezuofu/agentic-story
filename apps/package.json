@@ -13,6 +13,7 @@
     "account": "node backend/dist/admin.js account",
     "backup": "node backend/dist/admin.js backup",
     "restore": "node backend/dist/admin.js restore",
+    "pretest": "npm run build:frontend",
     "test": "vitest run",
     "test:e2e": "npm run build && playwright test"
   },

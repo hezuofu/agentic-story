@@ -8,6 +8,8 @@ This repository uses npm workspaces:
 
 The theater's [unified comic and short-drama system design](docs/architecture/drama-system-detailed-design.md) documents the production workflow, architecture, and release criteria.
 
+The theater has one maintained workbench: TypeScript lives directly in `apps/frontend/src/`, with styles and assets directly in `apps/frontend/public/`. Server code, migrations, and regressions live in `apps/backend/src/`, `apps/db/migrations/`, and `apps/tests/` plus `apps/e2e/`, respectively. See the [theater workspace layout](apps/README.md) for entry points and compatibility routing.
+
 Applications depend on the core through its public exports; the core does not
 depend on application code. Install once from the repository root with `npm ci`.
 

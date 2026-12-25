@@ -39,6 +39,13 @@ it('isolates reviewers and editors and keeps approval notifications unique', asy
     expect((await post('/team/select', { workspace }, editor)).status).toBe(303);
     expect((await post('/team/select', { workspace }, reviewer)).status).toBe(303);
     expect((await post('/team/select', { workspace }, viewer)).status).toBe(303);
+    const team = async (cookie: string) => {
+      const result = await fetch(new URL('/api/team', origin), { headers: { Cookie: cookie } });
+      expect(result.status).toBe(200);
+      return result.json();
+    };
+    expect(await team(owner)).toMatchObject({ workspace, role: 'owner', members: expect.arrayContaining([{ email: 'viewer@example.test', role: 'viewer', active: true }]) });
+    expect(await team(viewer)).toMatchObject({ workspace, role: 'viewer', members: [] });
     expect((await post('/api/projects', { name: 'Denied' }, reviewer)).status).toBe(403);
     const project = await (await post('/api/projects', { name: 'Shared production' }, editor)).json();
     const filePath = `/api/projects/${project.id}/files`;
@@ -55,6 +62,7 @@ it('isolates reviewers and editors and keeps approval notifications unique', asy
     expect((await post(`${path}/decision`, decision, reviewer)).status).toBe(204);
     expect((await post(`${path}/decision`, decision, reviewer)).status).toBe(409);
     expect((await db.query("SELECT id FROM story_notifications WHERE event = 'script.draft_created'")).rows).toHaveLength(1);
+    expect((await team(viewer)).notices).toEqual(expect.arrayContaining([expect.objectContaining({ event: 'script.draft_created', project_id: project.id })]));
     expect((await post('/team/members', { email: 'editor@example.test', role: 'editor', active: 'false' }, owner)).status).toBe(303);
     expect((await fetch(new URL(`/api/projects/${project.id}`, origin), { headers: { Cookie: editor } })).status).toBe(401);
   } finally {

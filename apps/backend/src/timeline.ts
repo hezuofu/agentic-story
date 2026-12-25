@@ -12,6 +12,11 @@ export type Caption = { at: number; duration: number; text: string };
 export type Tracks = { video: MediaClip[]; audio: AudioClip[]; subtitles: Caption[] };
 export type Timeline = { id: string; tracks: Tracks };
 export type RenderMode = 'preview' | 'final';
+export function exportDimensions(ratio: string, mode: RenderMode) {
+  const short = mode === 'preview' ? 360 : 720;
+  const long = mode === 'preview' ? 640 : 1280;
+  return { width: ratio === '16:9' ? long : short, height: ratio === '9:16' ? long : short };
+}
 export type Export = { workspace_id: string; project_id: string; episode_id: string; id: string; timeline_id: string; mode: RenderMode;
   width: number; height: number; fps: number; status: string; attempts: number; storage_key: string | null; error: string | null };
 
@@ -102,14 +107,12 @@ export async function enqueueExport(db: Database, actor: Identity, project: stri
     const { rowCount } = await client.query(`SELECT id FROM story_timelines WHERE workspace_id = $1 AND project_id = $2 AND episode_id = $3 AND id = $4`, keys);
     if (!rowCount) throw new WritingError(404, '时间线不存在');
     const { rows: [settings] } = await client.query<{ aspect_ratio: string }>('SELECT aspect_ratio FROM story_projects WHERE workspace_id = $1 AND id = $2', keys.slice(0, 2));
-    const ratio = settings.aspect_ratio;
-    const short = mode === 'preview' ? 360 : 720;
-    const long = mode === 'preview' ? 640 : 1280;
+    const { width, height } = exportDimensions(settings.aspect_ratio, mode);
     const { rows: [render] } = await client.query<Pick<Export, 'id' | 'status'>>(`INSERT INTO story_exports
       (workspace_id, project_id, episode_id, timeline_id, mode, id, width, height, fps) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,30)
       ON CONFLICT (workspace_id, project_id, episode_id, timeline_id, mode) DO UPDATE SET
       status = CASE WHEN story_exports.status = 'failed' THEN 'queued' ELSE story_exports.status END, error = NULL RETURNING id, status`,
-    [...keys, mode, randomUUID(), ratio === '16:9' ? long : short, ratio === '9:16' ? long : short]);
+    [...keys, mode, randomUUID(), width, height]);
     await auditWriting(client, actor, project, `export.${mode}_requested`, request);
     return render;
   });

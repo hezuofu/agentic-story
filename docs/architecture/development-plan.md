@@ -6,6 +6,8 @@
 
 ## 当前进度
 
+代码目录以 [剧场工作台运行文档](../../apps/README.md) 为准。正式页面与样式只维护 `apps/frontend/src/` 和 `apps/frontend/public/`；旧 SSR 业务页和脚本不参与构建或验收，旧 GET 页面地址仅跳转，下载与兼容写入由同一业务路由处理。下方各轮实施记录中的旧文件名为历史记录。
+
 **当前推进到模块 5「媒体与生成」。** 本地交付基线使用内嵌 PGlite 和 `STORY_MEDIA_DIR`，不依赖外部数据库或对象存储；S3 是可选部署适配器，目标桶验收不阻塞本地模块交付。模块 5 的本地基线已完成桌面/移动端生成与导出回归。后续部署若选择 S3，再按[工作台说明](../../apps/README.md)单独验收目标桶、迁移和空缓存读取。
 
 | 模块 | 当前状态 | 交付 | 验收 |
@@ -44,7 +46,7 @@
 
 ## 制作流程增强排期
 
-本节为设计完成、功能待实施的增量计划。上方模块 5 的目标桶验收和模块 6、7 的部署验收仍按原标准执行。产品规格见 [制作流程增强设计](short-drama-platform.md#19-制作流程增强设计)。
+本节为增量计划，**增量 1–5 的服务端已于 2026-12-25 完成本地基线实施**（迁移、API、权限、异常处理、回归测试）；前端界面已由 `apps/frontend/src/` 正式 TypeScript 前端承接并默认连接真实 API（`?api=0` 可切回离线 mock），原 `apps/frontend/redesign/` 原型与 `/prototype` 临时入口已删除。上方模块 5 的目标桶验收和模块 6、7 的部署验收仍按原标准执行；真实验收与部署复验待开展。产品规格见 [制作流程增强设计](short-drama-platform.md#19-制作流程增强设计)。
 
 | 顺序 | 模块 | 整体交付 | 可验证验收 |
 | --- | --- | --- | --- |
@@ -55,6 +57,17 @@
 | 5 | 创作与复用扩展 | 有证据的故事圣经、角色声线、提示词版本和制作模板；随后接入画布回流 | 原文修订可追溯且人工确认内容受保护。复用后的候选写回原项目并通过审核。画布回流先验证实体、镜头两种目标及越权拒绝。 |
 
 每个增量包含对应页面、API、迁移、权限与异常处理、操作说明和回归。涉及数据结构的增量同时验证旧库升级与独立 PostgreSQL 并发，涉及生成和交付的增量按真实供应商及部署环境分别留验收记录。
+
+### 实施记录（2026-12-25，本地 PGlite 基线）
+
+- **迁移** `apps/db/migrations/012_workflow_enhancements.sql`：制作配置基线、分镜 `config_baseline` / `shot_keys`、变更影响记录、冲突草稿、报价单与幂等批次、工作区积分余额、导出输入快照，以及增量 5 的 8 张创作扩展表。已在 `memory://` 与幂等重复执行下验证。
+- **服务** `apps/backend/src/` 新增 `workflow.ts`（增量 1–2）、`quotes.ts`（增量 3）、`delivery.ts`（增量 4）、`creative.ts`（增量 5）、`workflow-routes.ts`（统一 API）；`production.ts` 拆镜时自动绑定配置基线与稳定镜头标识；`team.ts` 将采用/确认/审核/导出纳入 reviewer 拍板路径；`app.ts` 挂载路由。
+- **API** 统一前缀 `/api/projects/:projectId/workflow/`。只读：`readiness`、`continue`、`conflict`、`impacts`、`history`、`quotes/preview`、`quotes/batches`、`delivery`、`exports` 及增量 5 的 `bible / prompts / voices / templates / reviews / locks / agent / mcp` 列表；写入：`adoption`、`conflict/merge`、`conflict/draft`、`baselines`、`impacts`、`impacts/:id/decision`、`quotes`、`quotes/:id/confirm`、`takes`、`delivery/export` 与对应创作扩展动作。冲突返回 `409` 并附 `changes`，交付阻断返回 `409` 并附 `blockers`。
+- **回归** `apps/tests/workflow.test.ts`（16 项）：旧草稿采用 409 且无部分写入、影响列表只标记不覆盖、报价确认前无任务、幂等批次与预算原子性、多 Take 唯一采用、缺失项阻止导出与固定输入版本回读、人工确认事实受保护、提示词不可变版本、Agent 人类拍板。全量 `vitest run` 35 通过 / 3 跳过，`build-check` 通过；真实 HTTP 冒烟覆盖登录、项目创建与 14 个只读接口。
+- **前端同源接入（第四轮）**：`app.ts` 在认证之后托管 `apps/frontend/redesign/` 到 `/prototype`，与 `/api` 同源共享会话、满足 `connect-src 'self'` 与 Origin 校验，仅该路径放行内联样式；新增只读 `GET /workflow/context` 返回 episode / board / timeline / 修订与配置基线。前端新增 `api.js` 适配层，`/prototype/?api=1` 时把只读端点汇总为快照并映射到原型状态，报价确认、冲突合并/另存、影响决策、交付导出与增量 5 动作走服务端，默认 MOCK 路径不变。`apps/tests/prototype-api.test.ts` 6 项回归通过；真实服务下浏览器 LIVE 闭环 14 项断言通过（积分与准备度来自 `readiness`、真实扣费与幂等批次、交付检查阻止导出、43 条代表路由零空页/溢出/控制台错误），MOCK 路径 32 条代表路由与 9 页 390px 移动端无回归。
+- **前端数据源扩展（第五轮）**：`api.ts` 只读快照扩到书库与章节（`/api/books`、`/api/books/:id`）、媒体中心（`/media`）、制作实体（`/production`）、剧集分镜（`/production/episodes/:id`）与时间线（`/timeline`），映射到实体、镜头、Take（采用/候选）与时间线视图；画布 Project 入口使用真实项目列表，DAG 节点仍为本地状态（服务端暂无持久化端点，批次 C 补）。业务页进度条改为 `fill-0`…`fill-100` CSS 分档类（`ui.ts` 的 `fillClass`），`story.css` 提供分档样式，消除 `style-src 'self'` 下的内联样式告警。
+- **正式 TS 前端替换旧页面（第六轮）**：原型 JS 迁为 `apps/frontend/src/` 下 13 个严格 TS 模块（`types/store/format/ui/api` + 7 个视图 + `main.ts`，约 3300 行），沿用 `tsc -p frontend`（ESNext、strict、DOM lib、无框架无打包器）编译到 `apps/frontend/dist/`；`public/` 托管 `app.css` 与 94 张真实素材。新增 `apps/backend/src/app-shell.ts`：登录后 `GET /` 返回 SPA 骨架，`/static` 与 `/app` 同源托管，16 类旧 SSR 页面地址 `302` 到等价 hash 路由并保留 `?project=`，`/prototype`、`/workbench` 返回 404；仅根文档 CSP 放宽 `style-src 'self' 'unsafe-inline'`，脚本与连接仍限同源。前端默认连接真实 API（`● LIVE`），`?api=0` 切回 MOCK，创建项目同步写回地址栏 `?project=`。`apps/tests/frontend-host.test.ts`（9 项）替换 `prototype-api.test.ts`；全量 `vitest run` **44 通过 / 3 跳过**、`build-check` 通过；真实服务下浏览器回归 **42 项断言全过**：LIVE 79 条路由 + MOCK 86 条路由 0 空页/溢出/破图/控制台错误/CSP 违规、16 条旧地址 302、6 条深链刷新、报价新建批次扣 16 分且重复确认幂等（`2,416 → 2,400 → 2,400`）、交付检查阻止导出（导出记录 0→0）、界面创建项目与粘贴剧本导入且刷新保持、390px 移动端 14 页 0 溢出。
+- **待验收**：独立 PostgreSQL 并发确认、真实供应商从确认到候选采用、目标环境 MP4 时长/字幕/音画同步与失败恢复；无限画布 DAG 仍为前端本地状态，待批次 C 增加服务端持久化端点后接入。
 
 ## 多平台与全球发行排期
 

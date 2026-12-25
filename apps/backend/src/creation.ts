@@ -21,9 +21,3 @@ export async function seedEpisodes(db: Queries, workspace: string, project: stri
     SELECT $1, $2, item.id, item.number::integer, '第 ' || item.number || ' 集'
     FROM unnest($3::text[]) WITH ORDINALITY AS item(id, number)`, [workspace, project, ids]);
 }
-
-export function creationFields() {
-  return `<div class="creation-settings"><label>风格<select name="style">${Object.entries(visualStyles).map(([id, label]) => `<option value="${id}">${label}</option>`).join('')}</select></label>
-    <label>画幅<select name="ratio"><option>9:16</option><option>16:9</option><option>1:1</option></select></label>
-    <label>集数<input name="episodes" type="number" min="1" max="100" value="1" required></label></div>`;
-}
