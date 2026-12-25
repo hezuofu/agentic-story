@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Identity } from './accounts.js';
-import { transaction, type Database } from './db.js';
+import { transaction, type Database, type Queries } from './db.js';
 import { saveDraft } from './writing.js';
 import { seedEpisodes, type Creation } from './creation.js';
 
@@ -26,7 +26,7 @@ export async function listProjects(pool: Database, workspace: string, page: numb
   return { items: result.rows.slice(0, pageSize), hasNext: result.rows.length > pageSize };
 }
 
-export async function getProject(pool: Database, workspace: string, id: string) {
+export async function getProject(pool: Database | Queries, workspace: string, id: string) {
   const result = await pool.query<Project>(`SELECT ${fields} FROM story_projects WHERE workspace_id = $1 AND id = $2`, [workspace, id]);
   return result.rows[0];
 }

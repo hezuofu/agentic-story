@@ -4,6 +4,7 @@ import type { mediaList } from './media.js';
 import { entityKinds, type Board, type productionData } from './production.js';
 import type { entityMedia, shotMedia } from './shot-media.js';
 import { escapeHtml as e } from './views.js';
+import { badge, coverArt } from './ui.js';
 
 type Files = Awaited<ReturnType<typeof mediaList>>['assets'];
 type Entities = Awaited<ReturnType<typeof productionData>>['entities'];
@@ -15,7 +16,7 @@ const mediaUrl = (project: string, id: string, version: number) => `/projects/${
 const options = (files: Files) => files.map((file) => `<option value="${e(file.id)}:${file.version}">${e(file.name)} · v${file.version}</option>`).join('');
 
 export function shotPreviewDialog() {
-  return `<dialog id="shot-preview" aria-labelledby="shot-preview-title"><header>
+  return `<dialog id="shot-preview" class="modal" aria-labelledby="shot-preview-title"><header>
     <h2 id="shot-preview-title"></h2><button class="secondary preview-icon" type="button" data-close aria-label="关闭预览" title="关闭预览" autofocus>×</button></header>
     <div class="preview-media" data-media></div><p class="studio-muted" data-error role="status" hidden>素材加载失败</p>
     <footer><div class="actions"><button class="secondary preview-icon" type="button" data-prev aria-label="上一版本" title="上一版本">←</button>
@@ -35,8 +36,12 @@ export function assetCards(project: string, entities: Entities, candidates: Awai
       const action = `${root}/${encodeURIComponent(item.id)}/media`;
       const versions = candidates.filter((candidate) => candidate.entity_id === item.id);
       const current = versions.find((candidate) => candidate.adopted);
-      return `<article class="asset-card" id="entity-${e(item.id)}">${current ? `<img loading="lazy" src="${mediaUrl(project, current.asset_id, current.asset_version)}" alt="${e(item.name)}">` : '<div class="media-empty">未采用图片</div>'}
-        <div class="asset-body"><h3>${e(item.name)}</h3><p>${e(item.description)}</p><details><summary>候选版本 (${versions.length})</summary>
+      return `<article class="asset-card" id="entity-${e(item.id)}"><div class="asset-cover">
+        ${current ? `<img loading="lazy" src="${mediaUrl(project, current.asset_id, current.asset_version)}" alt="${e(item.name)}">` : `<div class="art">${coverArt(item.name + item.id, 'portrait')}</div>`}
+        <div class="scrim"></div><div class="ver">${current ? badge(`v${current.asset_version} · 已采用`, 'accent') : badge('待采用', 'warn')}</div>
+        <div class="name">${e(item.name)}</div></div>
+        <div class="asset-body"><p>${e(item.description)}</p><div class="slots"><span class="slot">${label}</span><span class="slot">${versions.length} 个版本</span></div>
+        <details><summary>候选版本 (${versions.length})</summary>
         ${versions.map((file) => `<div class="actions"><a href="${mediaUrl(project, file.asset_id, file.asset_version)}">${e(file.name)} · v${file.asset_version}</a>${file.adopted ? '<span>已采用</span>' : ['owner', 'reviewer'].includes(role) ? `<form method="post" action="${action}">${returnTo}${hidden('asset', `${file.asset_id}:${file.asset_version}`)}<button class="secondary" name="intent" value="adopt">采用</button></form>` : ''}</div>`).join('')}
         ${['owner', 'editor'].includes(role) && images.length ? `<form class="fields" method="post" action="${action}">${returnTo}<label>候选图片<select name="asset">${options(images)}</select></label><button class="secondary" name="intent" value="link">添加候选</button></form>` : ''}</details></div></article>`;
     }).join('')}</div></section>`;
@@ -85,7 +90,8 @@ export function shotRows({ here, project, board, media, files, entities, role, a
         <form class="fields" data-media-upload action="/api${here}/shot-candidates?board=${encodeURIComponent(board.id)}&amp;shot=${number}&amp;kind=${kind}" method="post">
         <label>选择${labels[kind]}<input name="file" type="file" accept="${accept[kind]}" required></label>
         <button class="secondary">上传候选</button><p role="status"></p></form></details>` : '';
-      return `<div class="shot-panel"><h4>${labels[kind]}</h4>${preview}${src ? `<div class="actions shot-actions">${kind === 'image' ? '' : link(src, `预览${labels[kind]}`, '已采用')}<a class="shot-download" href="${src}" download="shot-${number + 1}-${kind}">下载${labels[kind]}</a></div>` : ''}${uploader}
+      return `<div class="shot-card shot-panel"><div class="shot-cover">${preview}<div class="scrim"></div><span class="shot-status">${current ? badge('已采用', 'accent') : badge(labels[kind])}</span></div>
+        <div class="shot-body"><h4>${labels[kind]}</h4>${src ? `<div class="actions shot-actions">${kind === 'image' ? '' : link(src, `预览${labels[kind]}`, '已采用')}<a class="shot-download" href="${src}" download="shot-${number + 1}-${kind}">下载${labels[kind]}</a></div>` : ''}${uploader}
         ${uploaded.length ? `<details class="shot-upload" open><summary>上传候选 (${uploaded.length})</summary>${uploaded.map((file, index) => {
           const isCurrent = current?.asset_id === file.asset_id && current?.asset_version === file.asset_version;
           const form = adopted && canReview && !isCurrent ? `shot-upload-review-${number}-${kind}-${index}` : undefined;
@@ -100,7 +106,7 @@ export function shotRows({ here, project, board, media, files, entities, role, a
         ${job.status === 'failed' && adopted && canEdit ? `<form method="post" action="${here}/generation/${encodeURIComponent(job.id)}/retry"><button class="secondary">重试</button></form>` : ''}
         ${job.status === 'needs_review' ? `<a href="/projects/${encodeURIComponent(project)}/media#task-${encodeURIComponent(job.id)}">核对任务</a>` : ''}</div>`;
         }).join('')}
-        ${adopted && canReview && local.length ? `<form method="post" class="fields" action="${here}/shot-media">${adopt(kind, `<label>媒体版本<select name="asset">${options(local)}</select></label>`)}<button class="secondary">采用已有素材</button></form>` : ''}</details></div>`;
+        ${adopted && canReview && local.length ? `<form method="post" class="fields" action="${here}/shot-media">${adopt(kind, `<label>媒体版本<select name="asset">${options(local)}</select></label>`)}<button class="secondary">采用已有素材</button></form>` : ''}</details></div></div>`;
     };
     const edit = canEdit ? `<details class="chapter"><summary>编辑镜头</summary><form method="post" class="fields" action="${here}/shot-edit">${hidden('parent', board.id)}${hidden('shot', number)}
       <label>画面描述<textarea name="description" maxlength="4000" required>${e(shot.description)}</textarea></label><label>生成提示词<textarea name="prompt" maxlength="4000">${e(shot.prompt)}</textarea></label>
@@ -111,7 +117,8 @@ export function shotRows({ here, project, board, media, files, entities, role, a
       <button class="secondary preview-icon" name="action" value="down" aria-label="下移镜头" title="下移镜头"${local === scene.shots.length - 1 ? ' disabled' : ''}>↓</button></form>
       ${scene.shots.length > 1 ? `<details class="chapter"><summary>移除镜头</summary><form method="post" action="${structure}">${parent}${hidden('shot', number)}
       <p>从新草稿移除镜头 ${number + 1}？</p><button class="secondary" name="action" value="remove">确认移除</button></form></details>` : ''}` : '';
-    return `<article class="shot-row" id="shot-${number}"><header class="heading"><h4>镜头 ${number + 1} · ${shot.seconds} 秒</h4>${configured ? `<label class="check"><input form="batch-generation" type="checkbox" name="shots" value="${number}">批量选中</label>` : ''}</header>
-      <div class="shot-grid"><div class="shot-panel"><p class="chapter-text">${e(shot.description)}</p>${shot.framing ? `<p>${e(shot.framing)}</p>` : ''}${edit}${reorder}${configured ? generate(number) : ''}</div>${panel('image')}${panel('video')}${panel('audio')}</div></article>`;
+    return `<article class="shot-row" id="shot-${number}"><header class="heading"><h4>镜头 ${String(number + 1).padStart(2, '0')} · ${shot.seconds} 秒</h4>
+      <div class="card-actions"><span class="vchip">${shot.framing ? e(shot.framing) : '未设景别'}</span>${configured ? `<label class="check"><input form="batch-generation" type="checkbox" name="shots" value="${number}">批量选中</label>` : ''}</div></header>
+      <div class="shot-grid shot-panels"><div class="shot-card shot-card-text"><div class="shot-body"><p class="chapter-text">${e(shot.description)}</p>${edit}${reorder}${configured ? generate(number) : ''}</div></div>${panel('image')}${panel('video')}${panel('audio')}</div></article>`;
   }).join('')}</section>`).join('')}`;
 }

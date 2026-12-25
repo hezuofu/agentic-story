@@ -7,6 +7,7 @@ import { endSession, selectWorkspace, SESSION_MS, sessionIdentity, startSession,
 import { bookRoutes, sourcePanel } from './book-pages.js';
 import { adaptationSource } from './books.js';
 import { mediaRoutes } from './media-pages.js';
+import { projectFileRoutes } from './project-file-pages.js';
 import type { MediaProvider } from './media-provider.js';
 import { LocalMediaStore, MediaStoreUnavailable } from './media-store.js';
 import type { Database } from './db.js';
@@ -16,7 +17,8 @@ import { timelineRoutes } from './timeline-pages.js';
 import { mayWrite, teamRoutes } from './team.js';
 import { loginView, newProjectView, problemView, projectsView, projectView } from './views.js';
 import { writingRoutes } from './writing-pages.js';
-import { preparation, recentTasks, studioContext, studioFrame, studioTasks } from './studio.js';
+import { preparation, recentTasks, releaseView, studioContext, studioFrame, studioTasks } from './studio.js';
+import { activityView, assetsView, templatesView } from './gallery.js';
 import { creationSettings } from './creation.js';
 import { WritingError } from './writing.js';
 
@@ -60,6 +62,8 @@ export function createApp(db: Database, origin: URL, textModel?: Model, mediaSto
   app.get('/upload.js', (_request, response) => response.sendFile(fileURLToPath(new URL('dist/upload.js', frontend))));
   app.get('/timeline.js', (_request, response) => response.sendFile(fileURLToPath(new URL('dist/timeline-client.js', frontend))));
   app.get('/studio.js', (_request, response) => response.sendFile(fileURLToPath(new URL('dist/studio.js', frontend))));
+  app.get('/theme.js', (_request, response) => response.sendFile(fileURLToPath(new URL('dist/theme.js', frontend))));
+  app.get('/app-ui.js', (_request, response) => response.sendFile(fileURLToPath(new URL('dist/app-ui.js', frontend))));
   app.get('/shot-preview.js', (_request, response) => response.sendFile(fileURLToPath(new URL('dist/shot-preview.js', frontend))));
   app.get('/health', async (_request, response) => {
     try {
@@ -122,7 +126,7 @@ export function createApp(db: Database, origin: URL, textModel?: Model, mediaSto
     return response.send(studioTasks(`/projects/${encodeURIComponent(projectId)}`, await recentTasks(db, workspace, projectId)));
   });
   app.use(async (request, response, next) => {
-    const page = /^\/projects\/([^/]+)(?:\/(?:writing|media|production(?:\/episodes(?:\/[^/]+(?:\/timeline)?)?)?))?\/?$/i.exec(request.path);
+    const page = /^\/projects\/([^/]+)(?:\/(?:writing|media|release|production(?:\/episodes(?:\/[^/]+(?:\/timeline)?)?)?))?\/?$/i.exec(request.path);
     if (!page || !['GET', 'HEAD'].includes(request.method) || /^(new|import-script)$/i.test(page[1])) return next();
     const identity: Identity = response.locals.identity;
     const project = await getProject(db, identity.workspace_id, decodeURIComponent(page[1]));
@@ -133,17 +137,29 @@ export function createApp(db: Database, origin: URL, textModel?: Model, mediaSto
   });
   app.use(bookRoutes(db));
   app.use(writingRoutes(db, textModel));
+  app.use(projectFileRoutes(db, mediaStore));
   app.use(productionRoutes(db, mediaStore, mediaProvider));
   app.use(timelineRoutes(db, mediaStore));
   app.use(mediaRoutes(db, mediaStore, mediaProvider));
   app.use(teamRoutes(db, (response, workspace) => selectWorkspace(db, response.locals.sessionToken, workspace)));
+  app.get('/templates', (_request, response) => response.send(templatesView(response.locals.identity)));
+  app.get('/assets', async (_request, response) => response.send(await assetsView(db, response.locals.identity)));
+  app.get('/api/workspace/activity', async (_request, response) => response.type('html').send(await activityView(db, response.locals.identity)));
   app.get(['/', '/api/projects'], async (request, response) => {
     const actor: Identity = response.locals.identity;
     const page = pageNumber(request.query.page);
     const { items, hasNext } = await listProjects(db, actor.workspace_id, page);
-    return request.path === '/' ? response.send(projectsView(actor, items, page, hasNext, await featuredProjects(db, actor.workspace_id), request.query.view === 'featured' ? 'featured' : undefined)) : response.json({ items, page, hasNext });
+    if (request.path !== '/') return response.json({ items, page, hasNext });
+    const featured = await featuredProjects(db, actor.workspace_id);
+    const view = request.query.view === 'featured' ? 'featured' : undefined;
+    const mode = request.query.mode === 'ai' ? 'ai' : 'import';
+    return response.send(projectsView(actor, items, page, hasNext, featured, view, mode));
   });
   app.get('/projects/new', (_request, response) => response.send(newProjectView(response.locals.identity)));
+  app.get('/projects/:id/release', async (request, response) => {
+    if (!response.locals.studio) return problem(request, response, 404, '项目不存在');
+    return response.send(await releaseView(db, response));
+  });
   app.get(['/projects/:id', '/api/projects/:id'], async (request, response) => {
     const actor: Identity = response.locals.identity;
     const id = request.params.id;

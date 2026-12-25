@@ -58,3 +58,25 @@ it('migrates the same storage key, skips temporary files and refuses corrupt sou
   await expect(migrateLocalMedia(source, store)).rejects.toThrow('integrity check');
   expect(send).toHaveBeenCalledTimes(1);
 });
+
+it('verifies the remote object even when a valid local copy exists', async () => {
+  const { send, store } = fixture();
+  await store.put(bytes);
+  send.mockRejectedValueOnce(Object.assign(new Error('missing'), { name: 'NoSuchKey' }));
+  await expect(store.verifyStoredObject(key)).rejects.toMatchObject({ code: 'ENOENT' });
+  send.mockResolvedValueOnce({ Body: Readable.from([Buffer.from('corrupt remote object')]) });
+  await expect(store.verifyStoredObject(key)).resolves.toBe(false);
+  await expect(store.read(key)).resolves.toEqual(bytes);
+  expect(send.mock.calls.slice(1).map(([command]) => command.input)).toEqual([
+    { Bucket: 'media', Key: `fixture/${key}` }, { Bucket: 'media', Key: `fixture/${key}` },
+  ]);
+});
+
+it('streams remote verification without creating a local cache file', async () => {
+  const { directory, send, store } = fixture();
+  send.mockResolvedValueOnce({ Body: Readable.from([bytes.subarray(0, 3), bytes.subarray(3)]) });
+  await expect(store.verifyStoredObject(key)).resolves.toBe(true);
+  await expect(readdir(directory)).rejects.toMatchObject({ code: 'ENOENT' });
+  await expect(store.verifyStoredObject('../invalid')).rejects.toThrow('Invalid storage key');
+  expect(send).toHaveBeenCalledTimes(1);
+});

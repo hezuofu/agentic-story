@@ -6,6 +6,7 @@ if (editor && clipData) {
   const currentLink = editor.querySelector<HTMLElement>('[data-current-timeline]')!;
   const saveButton = editor.querySelector<HTMLButtonElement>('button[type="submit"], button.primary')!;
   const tracks = editor.querySelectorAll<HTMLElement>('[data-track]');
+  const overview = editor.querySelector<HTMLElement>('#timeline-map')!;
   const prior = JSON.parse(clipData.value) as Record<string, Array<Record<string, unknown>>>;
   for (const track of tracks) {
     const template = track.querySelector<HTMLTemplateElement>('template')!;
@@ -35,6 +36,67 @@ if (editor && clipData) {
       if (button.dataset.control === 'down' && item.nextElementSibling) item.nextElementSibling.after(item);
     });
   }
+  const readSeconds = (item: Element, field: string) => {
+    const value = item.querySelector<HTMLInputElement>(`[data-field="${field}"]`)?.valueAsNumber;
+    return value !== undefined && Number.isFinite(value) ? Math.max(0, value) : 0;
+  };
+  const updateOverview = () => {
+    const lanes = Array.from(tracks, (track) => {
+      let cursor = 0;
+      const kind = track.dataset.track;
+      const clips = Array.from(track.querySelectorAll('ol > li'), (item) => {
+        const start = kind === 'video' ? cursor : readSeconds(item, 'at');
+        const duration = readSeconds(item, 'duration');
+        cursor = start + duration;
+        return { item, start, duration };
+      });
+      return { kind, clips, name: track.querySelector('h3')!.textContent! };
+    });
+    const duration = Math.max(1, ...lanes.flatMap(({ clips }) => clips.map((clip) => clip.start + clip.duration)));
+    const label = (value: number) => `${Number(value.toFixed(1))} 秒`;
+    const ruler = document.createElement('div');
+    ruler.className = 'timeline-ruler';
+    for (const portion of [0, 0.25, 0.5, 0.75, 1]) {
+      const tick = document.createElement('span');
+      tick.textContent = label(duration * portion);
+      ruler.append(tick);
+    }
+    const rows = lanes.map(({ kind, clips, name }) => {
+      const row = document.createElement('div');
+      row.className = 'timeline-lane';
+      const heading = document.createElement('span');
+      heading.textContent = name;
+      const rail = document.createElement('div');
+      rail.className = 'timeline-rail';
+      rail.dataset.kind = kind;
+      const ends: number[] = [];
+      for (const { item, start, duration: length } of clips) {
+        const trackIndex = ends.findIndex((end) => end <= start + 0.0001);
+        const line = trackIndex < 0 ? ends.length : trackIndex;
+        ends[line] = start + length;
+        const button = document.createElement('button');
+        const text = item.querySelector<HTMLTextAreaElement>('textarea')?.value || item.querySelector<HTMLSelectElement>('select')?.selectedOptions[0]?.text || name;
+        button.type = 'button';
+        button.textContent = text;
+        button.title = `${text} · ${label(start)} → ${label(start + length)}`;
+        button.style.setProperty('--clip-start', `${100 * start / duration}%`);
+        button.style.setProperty('--clip-width', `${100 * length / duration}%`);
+        button.style.setProperty('--clip-line', String(line));
+        button.addEventListener('click', () => item.querySelector<HTMLElement>('[data-field]')?.focus());
+        rail.append(button);
+      }
+      rail.style.setProperty('--lane-lines', String(Math.max(1, ends.length)));
+      row.append(heading, rail);
+      return row;
+    });
+    overview.hidden = lanes.every(({ clips }) => !clips.length);
+    overview.replaceChildren(ruler, ...rows);
+  };
+  editor.addEventListener('input', updateOverview);
+  editor.addEventListener('click', (event) => {
+    if ((event.target as HTMLElement).closest('[data-control]')) updateOverview();
+  });
+  updateOverview();
   editor.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (saveButton.disabled) return;

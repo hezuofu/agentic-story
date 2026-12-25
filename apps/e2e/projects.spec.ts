@@ -110,6 +110,21 @@ test('signs in, creates an audited project, and protects it from another workspa
     const taskUrl = `${origin}/api${projectPath}/studio/tasks`;
     expect((await page.request.get(taskUrl)).status()).toBe(200);
     await page.goto(origin);
+    await expect(page.getByRole('heading', { name: '今天，想拍什么故事？' })).toBeVisible();
+    await expect(page.getByRole('navigation', { name: '创作入口' }).getByRole('link', { name: /书籍改编/ })).toHaveAttribute('href', '/books');
+    const theme = page.getByRole('button', { name: '浅色主题' });
+    await theme.click();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+    await page.reload();
+    await expect(theme).toHaveAttribute('aria-pressed', 'true');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+    await page.screenshot({ path: testInfo.outputPath('studio-home-light.png'), fullPage: true });
+    await theme.click();
+    await page.screenshot({ path: testInfo.outputPath('studio-home-dark.png'), fullPage: true });
+    await expect(page.getByRole('link', { name: /上传我的剧本/ })).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByRole('navigation', { name: '项目分类' })).toBeVisible();
+    await page.getByRole('link', { name: 'AI 生成剧本' }).click();
+    await expect(page.getByRole('navigation', { name: '项目分类' })).toBeVisible();
     await page.getByLabel('项目名称').fill('构想入口验证');
     await page.getByLabel('故事构想').fill('一位剪辑师收到了一段没有时间戳的录像。');
     await page.getByRole('button', { name: '开始创作' }).click();
@@ -128,6 +143,7 @@ test('signs in, creates an audited project, and protects it from another workspa
     await page.getByRole('button', { name: '导入草稿' }).click();
     await expect(page.getByText(/待审核/)).toBeVisible();
     await adoptAndProduce();
+    await page.getByLabel('账号', { exact: true }).click();
     await page.getByRole('button', { name: '退出' }).click();
     await page.getByLabel('邮箱').fill('neighbor@example.test');
     await page.getByLabel('密码').fill(password);
@@ -137,6 +153,57 @@ test('signs in, creates an audited project, and protects it from another workspa
     expect((await page.request.get(`${origin}${projectPath}/production/episodes/unknown/assets.zip?board=unknown`)).status()).toBe(404);
     expect((await page.request.get(`${origin}/api${bookPath}`)).status()).toBe(404);
     expect((await page.request.get(taskUrl)).status()).toBe(404);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    await db.end();
+  }
+});
+
+test('stores arbitrary project files in the configured local directory', async ({ page }) => {
+  const db = await embeddedDatabase('memory://');
+  const origin = new URL('http://127.0.0.1');
+  const server = createApp(db, origin).listen(0, '127.0.0.1');
+  try {
+    await once(server, 'listening');
+    origin.port = String((server.address() as AddressInfo).port);
+    await migrate(db);
+    await provisionAccount(db, 'files@example.test', 'fixture-password');
+    await page.goto(`${origin.origin}/login`);
+    await page.getByLabel('邮箱').fill('files@example.test');
+    await page.getByLabel('密码').fill('fixture-password');
+    await page.getByRole('button', { name: '登录' }).click();
+    await page.getByRole('link', { name: '新建项目' }).click();
+    await page.getByLabel('项目名称').fill('文件目录验证');
+    await page.getByRole('button', { name: '创建项目' }).click();
+    const projectPath = new URL(page.url()).pathname;
+    const missingProject = await page.request.get(`${origin.origin}/api/projects/missing-project/files`);
+    expect(missingProject.status()).toBe(404);
+    const preflight = await page.request.get(`${origin.origin}/api${projectPath}/files`);
+    expect(preflight.status()).toBe(200);
+    expect((await preflight.json()).files).toEqual([]);
+    const invalidName = await page.request.post(`${origin.origin}/api${projectPath}/files?name=%20`, {
+      headers: { Origin: origin.origin, 'Content-Type': 'text/plain' }, data: 'notes',
+    });
+    expect(invalidName.status()).toBe(400);
+    const content = Buffer.from('# production notes\\nshot 01\\n');
+    const uploaded = await page.request.post(`${origin.origin}/api${projectPath}/files?name=production-notes.md`, {
+      headers: { Origin: origin.origin, 'Content-Type': 'text/markdown' }, data: content,
+    });
+    const uploadText = await uploaded.text();
+    expect(uploaded.status()).toBe(201);
+    const file = JSON.parse(uploadText);
+    const listing = await page.request.get(`${origin.origin}/api${projectPath}/files`);
+    expect(listing.status()).toBe(200);
+    expect((await listing.json()).files[0].name).toBe('production-notes.md');
+    const download = await page.request.get(`${origin.origin}${projectPath}/files/${file.id}`);
+    expect(download.status()).toBe(200);
+    expect(await download.body()).toEqual(content);
+    expect(download.headers()['content-disposition']).toContain('production-notes.md');
+    const deleted = await page.request.post(`${origin.origin}${projectPath}/files/${file.id}/delete`, {
+      headers: { Origin: origin.origin }, maxRedirects: 0,
+    });
+    expect(deleted.status()).toBe(303);
+    expect((await page.request.get(`${origin.origin}${projectPath}/files/${file.id}`)).status()).toBe(404);
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     await db.end();

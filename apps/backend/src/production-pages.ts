@@ -5,6 +5,7 @@ import type { Database } from './db.js';
 import { getProject } from './projects.js';
 import { adoptBoard, createBoard, createEntity, createEpisode, editShotStructure, entityKinds, episodeBoards, parseScenes, productionData } from './production.js';
 import { escapeHtml as e, problemView } from './views.js';
+import { badge, noticeBar, panelTitle } from './ui.js';
 import { studioFrame } from './studio.js';
 import { WritingError, writingText } from './writing.js';
 import { adoptShotMedia, entityMedia, shotMedia, updateEntityMedia } from './shot-media.js';
@@ -43,9 +44,10 @@ export function productionRoutes(db: Database, store: LocalMediaStore, provider?
     const options = Object.entries(entityKinds).map(([key, title]) => `<option value="${key}"${kind === key ? ' selected' : ''}>${title}</option>`).join('');
     const canEdit = ['owner', 'editor'].includes(identity.role);
     const media = (await mediaList(db, identity, project)).assets;
-    return response.send(studioFrame(response, '资产库', `<header class="heading"><h1>资产库</h1><div class="actions"><a class="secondary" href="/projects/${url(project)}/media">媒体文件</a><a class="primary" href="${base(project)}/episodes">下一步：分集视频</a></div></header>
-      <nav class="production-tabs" aria-label="资产类型">${categories.map(([key, label]) => `<a href="${base(project)}${key ? `?kind=${key}` : ''}"${(kind ?? '') === key ? ' aria-current="page"' : ''}>${label}<span>${key ? data.entities.filter((item) => item.kind === key).length : data.entities.length}</span></a>`).join('')}</nav>
-      ${canEdit ? `<details class="chapter"><summary>添加资产</summary><form class="fields form-view" action="${base(project)}/entities" method="post"><label>类型<select name="kind">${options}</select></label><label>名称<input name="name" maxlength="120" required></label><label>描述<textarea name="description" maxlength="2000" rows="4" required></textarea></label><button class="primary">添加实体</button></form></details>` : ''}
+    return response.send(studioFrame(response, '资产库', `${panelTitle('视觉资产', '镜头绑定具体资产版本，而非角色名 · 点击版本查看引用镜头',
+      `<a class="btn btn-ghost btn-sm" href="/projects/${url(project)}/media">媒体文件</a><a class="btn btn-primary btn-sm" href="${base(project)}/episodes">下一步：分集视频</a>`)}
+      <nav class="tabs-wrap production-tabs" aria-label="资产类型">${categories.map(([key, label]) => `<a class="tab" href="${base(project)}${key ? `?kind=${key}` : ''}"${(kind ?? '') === key ? ' aria-current="page" data-active' : ''}>${label}${badge(String(key ? data.entities.filter((item) => item.kind === key).length : data.entities.length))}</a>`).join('')}</nav>
+      ${canEdit ? `<details class="chapter chapter-item composer-inline"><summary>添加资产</summary><form class="fields form-view" action="${base(project)}/entities" method="post"><label>类型<select name="kind">${options}</select></label><label>名称<input name="name" maxlength="120" required></label><label>描述<textarea name="description" maxlength="2000" rows="4" required></textarea></label><button class="primary">添加实体</button></form></details>` : ''}
       ${assetCards(project, data.entities.filter((item) => !kind || item.kind === kind), candidates, media, identity.role, kind)}`, 'production'));
   });
   router.get<{ productionProject: string }>(`${path}/episodes`, async (request, response) => {
@@ -53,10 +55,12 @@ export function productionRoutes(db: Database, store: LocalMediaStore, provider?
     const identity = actor(response);
     const { episodes, scriptRevision } = await productionData(db, identity, project);
     const canEdit = ['owner', 'editor'].includes(identity.role);
-    const listing = episodes.map((episode) => `<li><a href="${episodeUrl(project, episode.id)}"><span class="episode-number">${episode.number}</span><strong>${e(episode.title)}</strong><span class="studio-muted">${episode.adopted_board ? '分镜已采用' : episode.current_script || scriptRevision ? '待制作分镜' : '待采用剧本'}</span></a></li>`).join('');
-    return response.send(studioFrame(response, '分集视频', `<header class="heading"><h1>分集视频</h1><a class="secondary" href="${base(project)}">返回资产库</a></header>
-      ${canEdit ? `<details class="chapter"${listing ? '' : ' open'}><summary>新建剧集</summary><form class="fields form-view" action="${base(project)}/episodes" method="post"><label>剧集名称<input name="title" required maxlength="120"></label><button class="primary">新建剧集</button></form></details>` : ''}
-      ${listing ? `<ol class="episode-list">${listing}</ol>` : '<p class="empty">暂无剧集</p>'}`, 'episodes'));
+    const listing = episodes.map((episode) => `<li><a href="${episodeUrl(project, episode.id)}"><span class="episode-number num">${String(episode.number).padStart(2, '0')}</span>
+      <span class="update-info"><span class="t">${e(episode.title)}</span><span class="d">${episode.adopted_board ? '分镜已采用' : episode.current_script || scriptRevision ? '待制作分镜' : '待采用剧本'}</span></span>
+      ${badge(episode.adopted_board ? '已采用' : '待制作', episode.adopted_board ? 'success' : 'warn')}</a></li>`).join('');
+    return response.send(studioFrame(response, '分集视频', `${panelTitle('分集视频', `${episodes.length} 集 · 按集数排序`, `<a class="btn btn-ghost btn-sm" href="${base(project)}">返回资产库</a>`)}
+      ${canEdit ? `<details class="chapter chapter-item composer-inline"${listing ? '' : ' open'}><summary>新建剧集</summary><form class="fields form-view" action="${base(project)}/episodes" method="post"><label>剧集名称<input name="title" required maxlength="120"></label><button class="primary">新建剧集</button></form></details>` : ''}
+      ${listing ? `<ol class="episode-list update-list">${listing}</ol>` : '<p class="empty">暂无剧集</p>'}`, 'episodes'));
   });
   router.post<{ productionProject: string; entity: string }>([`${path}/entities/:entity/media`, `/api${path}/entities/:entity/media`], async (request, response) => {
     const { productionProject: project, entity } = request.params;
@@ -121,12 +125,12 @@ export function productionRoutes(db: Database, store: LocalMediaStore, provider?
     const output = edit?.current_timeline ? canEdit ? exportActions(timeline, edit.current_timeline) : ''
       : canEdit && active && selected && shots > 0 && visuals === shots ? timelineImportAction(timeline, selected.id, '')
         : `<p class="studio-muted">${canEdit && active ? '所有镜头采用画面后可创建时间线' : '尚未创建时间线'}</p>`;
-    return response.send(studioFrame(response, '分镜', `<a class="back" href="${base(project)}/episodes">返回分集</a><header class="heading"><h1>第 ${episode.number} 集 · ${e(episode.title)}</h1>
-      <a class="secondary" href="/projects/${url(project)}/writing?episode=${url(id)}">分集剧本</a></header>
-      <section class="production-toolbar" aria-label="分集成片"><span>${shots} 个镜头 · ${visuals} 个已采用画面</span><div class="actions">${active && selected && media.adopted.length ? `<a class="secondary" href="${here}/assets.zip?board=${url(selected.id)}">批量下载已采用素材</a>` : ''}${output}<a class="secondary" href="${timeline}">时间线与导出</a></div></section>
-      <section><h2>分镜版本</h2>${versions ? `<ul class="version-links">${versions}</ul>` : '<p>暂无分镜</p>'}
-      ${scriptRevision && canEdit ? `<form class="actions" method="post" action="${here}/boards"><label>单镜秒数<input name="seconds" type="number" min="1" max="60" step="0.1" value="5" required></label><button class="secondary">从已采用剧本拆分</button></form>` : !scriptRevision ? `<p><a href="/projects/${url(project)}/writing?episode=${url(id)}">先采用剧本</a></p>` : ''}</section>
-      ${selected ? `<section><h2>场次与镜头</h2>${selected.script_revision !== scriptRevision ? '<p role="status">当前剧本已更新</p>' : ''}${use}${table}</section>${shotPreviewDialog()}<script type="module" src="/shot-preview.js"></script>${active && canEdit ? '<script type="module" src="/upload.js"></script>' : ''}` : ''}`, 'board', id));
+    return response.send(studioFrame(response, '分镜', `<a class="back" href="${base(project)}/episodes">← 返回分集</a>
+      ${panelTitle(`第 ${episode.number} 集 · ${e(episode.title)}`, `${shots} 个镜头 · ${visuals} 个已采用画面`, `<a class="btn btn-ghost btn-sm" href="/projects/${url(project)}/writing?episode=${url(id)}">分集剧本</a><a class="btn btn-ghost btn-sm" href="${timeline}">时间线与导出</a>`)}
+      <div class="notice-bar" aria-label="分集成片"><span>${shots} 个镜头 · ${visuals} 个已采用画面</span><span class="spacer"></span><div class="card-actions">${active && selected && media.adopted.length ? `<a class="btn btn-ghost btn-sm" href="${here}/assets.zip?board=${url(selected.id)}">批量下载已采用素材</a>` : ''}${output}</div></div>
+      <section><div class="section-head"><h2>分镜版本</h2><span>${boards.length} 个版本</span></div>${versions ? `<ul class="version-links">${versions}</ul>` : '<p class="empty">暂无分镜</p>'}
+      ${scriptRevision && canEdit ? `<form class="actions composer-inline" method="post" action="${here}/boards"><label>单镜秒数<input name="seconds" type="number" min="1" max="60" step="0.1" value="5" required></label><button class="btn btn-primary btn-sm">从已采用剧本拆分</button></form>` : !scriptRevision ? `<p><a href="/projects/${url(project)}/writing?episode=${url(id)}">先采用剧本</a></p>` : ''}</section>
+      ${selected ? `<section><div class="section-head"><h2>场次与镜头</h2><span>${shots} 镜</span></div>${selected.script_revision !== scriptRevision ? noticeBar('当前剧本已更新，请核对镜头与剧本的一致性') : ''}${use}${table}</section>${shotPreviewDialog()}<script type="module" src="/shot-preview.js"></script>${active && canEdit ? '<script type="module" src="/upload.js"></script>' : ''}` : ''}`, 'board', id));
   });
   router.post<{ productionProject: string; episode: string }>([`${ep}/shot-media`, `/api${ep}/shot-media`], async (request, response) => {
     const { productionProject: project, episode } = request.params;

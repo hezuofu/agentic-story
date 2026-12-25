@@ -15,13 +15,16 @@ import { embeddedDatabase, migrate } from '../backend/src/db.js';
 import { runMediaJob } from '../backend/src/media.js';
 import { ProviderRejected, type MediaProvider } from '../backend/src/media-provider.js';
 import { LocalMediaStore } from '../backend/src/media-store.js';
-import { configuredMediaStore, S3MediaStore } from '../backend/src/media-store-s3.js';
+import { configuredMediaStore, migrateLocalMedia, S3MediaStore } from '../backend/src/media-store-s3.js';
 import { runExportJob } from '../backend/src/render.js';
 
 test('reviews episode scripts and shot candidates, then exports a playable MP4', async ({ page }, testInfo) => {
-  const directory = await mkdtemp(join(tmpdir(), 'story-ui-'));
   const useS3 = process.env.STORY_TEST_S3 === '1';
-  const testPrefix = (process.env.STORY_S3_PREFIX ?? 'story-media').replace(/[/]+$/, '');
+  const testPrefix = process.env.STORY_TEST_S3_PREFIX?.replace(/[/]+$/, '');
+  if (useS3 && (!process.env.STORY_S3_BUCKET || !testPrefix || !testPrefix.split('/').every((part) => /^[a-zA-Z0-9_-]+$/.test(part)))) {
+    throw new Error('STORY_TEST_S3 requires STORY_S3_BUCKET and an explicit valid STORY_TEST_S3_PREFIX');
+  }
+  const directory = await mkdtemp(join(tmpdir(), 'story-ui-'));
   const runPrefix = `${testPrefix}/e2e-${randomUUID()}`;
   const store = useS3 ? configuredMediaStore({ ...process.env, STORY_S3_CACHE_DIR: directory,
     STORY_S3_PREFIX: runPrefix }) : new LocalMediaStore(directory);
@@ -385,9 +388,21 @@ test('reviews episode scripts and shot candidates, then exports a playable MP4',
 
     const timelinePath = `${episodePath}/timeline`;
     await page.goto(`${origin.origin}${root}${timelinePath}`);
+    const overview = page.getByRole('region', { name: '轨道概览' });
+    const firstClip = overview.locator('[data-kind="video"] button').first();
+    const firstAsset = page.locator('[data-track="video"] [data-field="asset"]').first();
+    await expect(overview.locator('.timeline-lane')).toHaveCount(3);
+    await expect(overview.locator('[data-kind="audio"] button').first()).toBeVisible();
+    await firstClip.click();
+    await expect(firstAsset).toBeFocused();
+    const before = await firstClip.getAttribute('title');
     const seconds = page.locator('[data-track="video"] [data-field="duration"]').first();
     const draftDuration = String(timeline.tracks.video[0].duration + 0.5);
     await seconds.fill(draftDuration);
+    await expect(firstClip).not.toHaveAttribute('title', before!);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+    await overview.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: testInfo.outputPath('timeline.png'), fullPage: true });
     const winner = await post(timelinePath, { expected: timeline.id, tracks: timeline.tracks });
     expect(winner.status()).toBe(201);
     await page.getByRole('button', { name: '保存时间线' }).click();
@@ -400,9 +415,29 @@ test('reviews episode scripts and shot candidates, then exports a playable MP4',
     await page.getByRole('button', { name: '保存时间线' }).click();
     expect((await saved).status()).toBe(201);
     await expect(page.getByRole('alert')).toBeHidden();
+    await page.getByRole('link', { name: '发行与本地化' }).click();
+    await expect(page.getByRole('heading', { name: '成片母版' })).toBeVisible();
+    await expect(page.getByRole('link', { name: '下载 MP4' })).toHaveAttribute('href', new URL(exportUrl).pathname + '?download=1');
+    await expect(page.getByRole('link', { name: '下载字幕' })).toHaveAttribute('download', 'captions.vtt');
+    await page.screenshot({ path: testInfo.outputPath('studio-release.png'), fullPage: true });
     if (useS3) {
-      const coldStore = configuredMediaStore({ ...process.env, STORY_S3_CACHE_DIR: join(directory, 'restore-cache'), STORY_S3_PREFIX: runPrefix });
-      expect(await verifyRestoredMedia(db, coldStore)).toBeGreaterThan(0);
+      await test.step('migrate legacy media and read back assets and exports without a warm cache', async () => {
+        const { rows } = await db.query<{ storage_key: string }>(`SELECT storage_key FROM story_media_assets
+          UNION SELECT storage_key FROM story_exports WHERE status = 'succeeded'`);
+        const oldStore = new LocalMediaStore(join(directory, 'legacy-media'));
+        for (const { storage_key: key } of rows) expect(await oldStore.put(await store.read(key))).toBe(key);
+        const migrated = (cache: string) => configuredMediaStore({ ...process.env,
+          STORY_S3_CACHE_DIR: join(directory, cache), STORY_S3_PREFIX: `${runPrefix}/migration` });
+        const destination = migrated('migration-cache');
+        if (!(destination instanceof S3MediaStore)) throw new Error('Expected an S3 migration destination');
+        expect(await verifyRestoredMedia(db, store)).toBe(rows.length);
+        await expect(verifyRestoredMedia(db, destination)).rejects.toThrow('Restored media is unreadable');
+        expect(await migrateLocalMedia(oldStore, destination)).toBe(rows.length);
+        expect(await migrateLocalMedia(oldStore, destination)).toBe(rows.length);
+        const coldStore = migrated('restore-cache');
+        expect(await verifyRestoredMedia(db, coldStore)).toBe(rows.length);
+        for (const { storage_key: key } of rows) expect(await coldStore.read(key)).toEqual(await oldStore.read(key));
+      });
     }
   } finally {
     await new Promise<void>((done) => server.close(() => done()));

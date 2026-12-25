@@ -1,5 +1,3 @@
-import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
 import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -17,13 +15,13 @@ export async function verifyRestoredMedia(db: Queries, store: LocalMediaStore) {
     ) AS objects ORDER BY storage_key LIMIT 256`, [after]);
     if (!rows.length) return checked;
     for (const { storage_key: key } of rows) {
-      const hash = createHash('sha256');
+      let valid: boolean;
       try {
-        for await (const chunk of createReadStream(await store.localPath(key))) hash.update(chunk);
+        valid = await store.verifyStoredObject(key);
       } catch (error) {
         throw new Error(`Restored media is unreadable: ${key}`, { cause: error });
       }
-      if (hash.digest('hex') !== key) throw new Error(`Restored media failed integrity check: ${key}`);
+      if (!valid) throw new Error(`Restored media failed integrity check: ${key}`);
       checked++;
       after = key;
     }

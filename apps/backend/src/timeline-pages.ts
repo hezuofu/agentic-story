@@ -6,6 +6,7 @@ import { getProject } from './projects.js';
 import { enqueueExport, getExport, importShotTimeline, parseTracks, saveTimeline, timelineData, type Caption } from './timeline.js';
 import { episodeBoards } from './production.js';
 import { escapeHtml as e, problemView } from './views.js';
+import { badge, noticeBar, panelTitle } from './ui.js';
 import { studioFrame } from './studio.js';
 import { WritingError, writingText } from './writing.js';
 
@@ -25,13 +26,13 @@ function captionsVtt(captions: Caption[]) {
 
 export function exportActions(root: string, timeline: string) {
   return `<form class="actions" action="${root}/exports" method="post">${hidden('timeline', timeline)}
-    <button class="secondary" name="mode" value="preview">生成预览</button><button class="primary" name="mode" value="final">导出 MP4</button></form>`;
+    <button class="btn btn-ghost btn-sm" name="mode" value="preview">生成预览</button><button class="btn btn-primary btn-sm" name="mode" value="final">导出 MP4</button></form>`;
 }
 
 export function timelineImportAction(root: string, board: string, current: string) {
   return `<form class="actions" method="post" action="${root}/from-shots">${hidden('board', board)}${hidden('expected', current)}
     ${current ? '<label class="check"><input type="checkbox" name="audioMode" value="replace">用镜头音频替换现有音轨</label>' : ''}
-    <button class="secondary">${current ? '从镜头更新轨道' : '从已采用镜头创建时间线'}</button></form>`;
+    <button class="btn btn-ghost btn-sm">${current ? '从镜头更新轨道' : '从已采用镜头创建时间线'}</button></form>`;
 }
 
 export function timelineRoutes(db: Database, store: LocalMediaStore) {
@@ -62,6 +63,7 @@ export function timelineRoutes(db: Database, store: LocalMediaStore) {
       <label>时长（秒）<input data-field="duration" type="number" min="0.2" max="60" step="0.001" value="3" required></label>`;
     const state = result.current?.tracks ?? { video: [], audio: [], subtitles: [] };
     const editing = `<form id="timeline-editor" method="post" action="${root}">${hidden('expected', result.current?.id ?? '')}${hidden('tracks', JSON.stringify(state))}
+      <section id="timeline-map" aria-label="轨道概览" hidden></section>
       ${track('video', '画面片段', clipFields(false))}${track('audio', '音频片段', `${clipFields(true)}<label>时间线起点（秒）<input data-field="at" type="number" min="0" step="0.001" value="0" required></label>
       <label>音量<input data-field="volume" type="number" min="0" max="2" step="0.01" value="1" required></label>`)}${track('subtitles', '字幕', '<label>内容<textarea data-field="text" required maxlength="500" rows="2"></textarea></label><label>起点（秒）<input data-field="at" type="number" min="0" step="0.001" value="0" required></label><label>时长（秒）<input data-field="duration" type="number" min="0.2" max="60" step="0.001" value="2" required></label>')}
       <button class="primary">保存时间线</button><p data-save-error role="alert" hidden></p>
@@ -70,15 +72,19 @@ export function timelineRoutes(db: Database, store: LocalMediaStore) {
     const exports = result.exports.map((entry) => {
       const file = `${root}/exports/${encode(entry.id)}`;
       const label = entry.mode === 'preview' ? '预览' : '成片';
-      return `<li id="task-${encode(entry.id)}">${label} · ${statusLabels[entry.status]} · 尝试 ${entry.attempts}${entry.error ? `<p>${e(entry.error)}</p>` : ''}
-        ${entry.status === 'succeeded' ? `<video controls preload="metadata" src="${file}"><track kind="subtitles" srclang="zh" label="字幕" src="${file}/captions" default></video><a href="${file}?download=1">下载 MP4</a>` : ''}
+      const tone = entry.status === 'succeeded' ? 'success' : entry.status === 'failed' ? 'danger' : 'warn';
+      return `<li id="task-${encode(entry.id)}" class="update-item"><div class="update-info"><div class="t">${label} · ${statusLabels[entry.status]} · 尝试 ${entry.attempts}</div>
+        ${entry.error ? `<div class="d">${e(entry.error)}</div>` : ''}</div>
+        ${badge(statusLabels[entry.status], tone)}
+        ${entry.status === 'succeeded' ? `<video controls preload="metadata" src="${file}"><track kind="subtitles" srclang="zh" label="字幕" src="${file}/captions" default></video><a class="btn btn-ghost btn-sm" href="${file}?download=1">下载 MP4</a>` : ''}
         ${entry.status === 'failed' && canEdit ? `<form action="${root}/exports" method="post">${hidden('timeline', entry.timeline_id)}${hidden('mode', entry.mode)}<button class="secondary">重试</button></form>` : ''}</li>`;
     }).join('');
-    return response.send(studioFrame(response, '时间线', `<a class="back" href="${back}">返回分镜</a><h1>${e(result.episode.title)} · 时间线</h1>
-      ${canEdit && production.adopted_board ? timelineImportAction(root, production.adopted_board, result.current?.id ?? '') : ''}
-      ${canEdit ? result.assets.some((asset) => asset.kind !== 'audio') ? editing : `<p><a href="/projects/${encode(project)}/media">添加画面素材</a></p>` : ''}
-      <section id="exports"><h2>预览与导出</h2>${canEdit && result.current ? exportActions(root, result.current.id) : ''}
-      <p><a href="${root}#exports">刷新状态</a></p>${exports ? `<ul class="book-list">${exports}</ul>` : '<p>暂无导出任务</p>'}</section>`, 'timeline', episode));
+    return response.send(studioFrame(response, '时间线', `<a class="back" href="${back}">← 返回分镜</a>
+      ${panelTitle(`${e(result.episode.title)} · 时间线`, '视频 / 音频 / 字幕多轨编排 · 导出母版', canEdit && result.current ? exportActions(root, result.current.id) : '')}
+      ${canEdit && production.adopted_board ? `<div class="notice-bar"><span>可从已采用镜头一键生成轨道，或手动调整片段</span><span class="spacer"></span>${timelineImportAction(root, production.adopted_board, result.current?.id ?? '')}</div>` : ''}
+      ${canEdit ? result.assets.some((asset) => asset.kind !== 'audio') ? `<div class="timeline-box">${editing}</div>` : noticeBar('还没有画面素材，请先添加素材。', `<a class="btn btn-ghost btn-sm" href="/projects/${encode(project)}/media">添加画面素材</a>`) : ''}
+      <section id="exports"><div class="section-head"><h2>预览与导出</h2><a href="${root}#exports">刷新状态</a></div>
+      ${exports ? `<ul class="update-list">${exports}</ul>` : '<p class="empty">暂无导出任务</p>'}</section>`, 'timeline', episode));
   });
   router.post<{ editingProject: string; episode: string }>([`${path}/from-shots`, `/api${path}/from-shots`], async (request, response) => {
     const { editingProject: project, episode } = request.params;

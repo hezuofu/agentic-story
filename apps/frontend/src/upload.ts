@@ -1,4 +1,4 @@
-for (const uploadForm of document.querySelectorAll<HTMLFormElement>('#media-upload, form[data-media-upload]')) {
+for (const uploadForm of document.querySelectorAll<HTMLFormElement>('#media-upload, #project-file-upload, form[data-media-upload]')) {
   uploadForm.addEventListener('submit', async (event) => {
     event.preventDefault();
     const data = new FormData(uploadForm);
@@ -11,7 +11,7 @@ for (const uploadForm of document.querySelectorAll<HTMLFormElement>('#media-uplo
       status.textContent = '素材文件不得超过 40 MiB';
       return;
     }
-    target.searchParams.set('name', String(data.get('name') ?? file.name).slice(0, 120));
+    target.searchParams.set('name', String(data.get('name') ?? file.name).slice(0, 255));
     if (data.has('kind')) target.searchParams.set('kind', String(data.get('kind')));
     button.disabled = true;
     status.textContent = '正在上传';

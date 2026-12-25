@@ -3,7 +3,7 @@ import { readdir, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { addAbortSignal, type Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { LocalMediaStore, MediaStoreUnavailable, mediaLimit } from './media-store.js';
 
 function digest(bytes: Uint8Array) { return createHash('sha256').update(bytes).digest('hex'); }
@@ -36,7 +36,21 @@ export class S3MediaStore extends LocalMediaStore {
     return pending;
   }
 
-  private async download(key: string, path: string) {
+  override async verifyStoredObject(key: string) {
+    this.path(key);
+    const hash = createHash('sha256');
+    for await (const chunk of this.remoteChunks(key)) hash.update(chunk);
+    return hash.digest('hex') === key;
+  }
+
+  override async remove(key: string) {
+    this.path(key);
+    await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: this.prefix + key }),
+      { abortSignal: AbortSignal.timeout(90_000) }).catch((cause: unknown) => { throw new MediaStoreUnavailable('Media object deletion failed', { cause }); });
+    await super.remove(key);
+  }
+
+  private async *remoteChunks(key: string) {
     const signal = AbortSignal.timeout(90_000);
     let result;
     try {
@@ -50,18 +64,22 @@ export class S3MediaStore extends LocalMediaStore {
     }
     const body = result.Body as Readable | undefined;
     if (!body) throw new MediaStoreUnavailable('Media object has no body');
-    const chunks: Uint8Array[] = [];
     let size = 0;
     try {
       for await (const chunk of addAbortSignal(signal, body) as AsyncIterable<Buffer>) {
         size += chunk.length;
         if (size > mediaLimit) throw new Error('Media object exceeds size limit');
-        chunks.push(chunk);
+        yield chunk;
       }
     } catch (cause) {
       throw new MediaStoreUnavailable('Media object transfer failed', { cause });
     } finally { body.destroy(); }
-    const bytes = Buffer.concat(chunks, size);
+  }
+
+  private async download(key: string, path: string) {
+    const chunks: Buffer[] = [];
+    for await (const chunk of this.remoteChunks(key)) chunks.push(chunk);
+    const bytes = Buffer.concat(chunks);
     if (digest(bytes) !== key) throw new MediaStoreUnavailable('Media object failed its integrity check');
     await super.put(bytes);
     return path;

@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
+import { createReadStream } from 'node:fs';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -47,6 +48,14 @@ export class LocalMediaStore {
   async localPath(key: string) { return this.path(key); }
 
   async read(key: string) { return readFile(await this.localPath(key)); }
+
+  async remove(key: string) { await unlink(this.path(key)).catch((error: NodeJS.ErrnoException) => { if (error.code !== 'ENOENT') throw error; }); }
+
+  async verifyStoredObject(key: string) {
+    const hash = createHash('sha256');
+    for await (const chunk of createReadStream(this.path(key))) hash.update(chunk);
+    return hash.digest('hex') === key;
+  }
 
   putVerified(bytes: Uint8Array, kind: MediaKind, mime: string) {
     return this.put(bytes, (path) => this.inspectPath(path, kind, mime));

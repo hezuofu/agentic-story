@@ -3,7 +3,8 @@ import { Router, type ErrorRequestHandler, type Request, type Response } from 'e
 import type { Identity } from './accounts.js';
 import type { Database } from './db.js';
 import { getProject } from './projects.js';
-import { creationComposer, escapeHtml as escape, frame, problemView } from './views.js';
+import { escapeHtml as escape, problemView } from './views.js';
+import { badge, emptyState, noticeBar, panelTitle, segNav } from './ui.js';
 import { studioFrame } from './studio.js';
 import { creationSettings } from './creation.js';
 import { productionData, scriptSections } from './production.js';
@@ -22,7 +23,7 @@ export function writingRoutes(db: Database, model?: Model) {
   const path = '/projects/:projectId/writing';
   const writingUrl = (project: string, kind: string = 'script', episode?: string) => `/projects/${encodeURIComponent(project)}/writing?kind=${kind}${episode ? `&episode=${encodeURIComponent(episode)}` : ''}`;
 
-  router.get(upload, (_request, response) => response.send(frame('导入剧本', creationComposer('import'), actor(response), 'project-index import-page')));
+  router.get(upload, (_request, response) => response.redirect(303, '/'));
   router.post([upload, `/api${upload}`], async (request, response) => {
     const name = writingText(request.body?.name, 120).trim();
     if (/[\u0000-\u001f\u007f]/.test(name)) throw new WritingError(400, '项目名称不能包含控制字符');
@@ -50,24 +51,34 @@ export function writingRoutes(db: Database, model?: Model) {
     const { episodes } = await productionData(db, identity, id);
     const selected = episodes.find((item) => item.id === episode);
     const episodeField = episode ? hidden('episode', episode) : '';
-    const episodeTabs = kind === 'script' ? `<nav class="version-links" aria-label="分集剧本"><a href="${base}"${!episode ? ' aria-current="page"' : ''}>项目剧本</a>${episodes.map((item) => `<a href="${writingUrl(id, 'script', item.id)}"${episode === item.id ? ' aria-current="page"' : ''}>第 ${item.number} 集</a>`).join('')}</nav>` : '';
+    const episodeTabs = kind === 'script' ? segNav([['项目剧本', base, !episode],
+      ...episodes.map((item): [string, string, boolean] => [`第 ${item.number} 集`, writingUrl(id, 'script', item.id), episode === item.id])], '分集剧本') : '';
     const canEdit = ['owner', 'editor'].includes(identity.role);
     const canReview = ['owner', 'reviewer'].includes(identity.role);
     const seed = kind === 'bible' ? drafts.find((draft) => draft.current) ?? drafts.find((draft) => draft.state === 'draft') : undefined;
-    const generate = model && canEdit && (seed || kind === 'script') ? `<form class="fields" method="post" action="${base}/generate">${episodeField}
-      ${seed ? hidden('seed', seed.id) : '<label>创作要求<input name="message" maxlength="1000" required></label>'}<button class="primary">${episode ? '生成分集剧本草稿' : '生成剧本草稿'}</button></form>` : '';
-    const tabs = Object.entries(documentKinds).map(([key, name]) => `<a href="${base}?kind=${key}"${kind === key ? ' aria-current="page"' : ''}>${name}</a>`).join('');
+    const generate = model && canEdit && (seed || kind === 'script') ? `<div class="composer composer-inline"><form class="fields" method="post" action="${base}/generate">${episodeField}
+      ${seed ? hidden('seed', seed.id) : '<label>创作要求<input name="message" maxlength="1000" required></label>'}<button class="primary">${episode ? '生成分集剧本草稿' : '生成剧本草稿'}</button></form></div>` : '';
+    const tabs = segNav(Object.entries(documentKinds).map(([key, name]): [string, string, boolean] => [name, `${base}?kind=${key}`, kind === key]), '文档类型');
     const script = selected ? drafts.find((draft) => draft.current) : undefined;
-    const scenes = script && canEdit ? `<section><h3>场次</h3>${scriptSections(script.body).map((scene, index) => `<details class="chapter"><summary>${escape(scene.title)}</summary>
+    const scenes = script && canEdit ? `<section class="writing-scenes"><div class="section-head"><h3>场次</h3><span>${scriptSections(script.body).length} 场</span></div>
+      <div class="check-list">${scriptSections(script.body).map((scene, index) => `<div class="chapter-item"><details class="chapter"><summary>${escape(scene.title)}</summary>
       <form class="fields book-form" method="post" action="${base}/scenes">${episodeField}${hidden('revision', script.id)}${hidden('scene', String(index))}
-      <label>场次正文<textarea name="body" rows="6" maxlength="${documentLimit}" required>${escape(scene.text)}</textarea></label><button class="secondary">保存场次草稿</button></form></details>`).join('')}</section>` : '';
-    const items = drafts.map((draft) => `<details class="chapter"${draft.current ? ' open' : ''}><summary>${draft.current ? '当前稿件' : ({ draft: '待审核', accepted: '已采用', rejected: '已拒绝' }[draft.state] ?? '')} · ${draft.created_at.toISOString().replace('T', ' ').slice(0, 16)} UTC</summary>
+      <label>场次正文<textarea name="body" rows="6" maxlength="${documentLimit}" required>${escape(scene.text)}</textarea></label><button class="secondary">保存场次草稿</button></form></details></div>`).join('')}</div></section>` : '';
+    const items = drafts.map((draft) => {
+      const label = draft.current ? '当前稿件' : ({ draft: '待审核', accepted: '已采用', rejected: '已拒绝' }[draft.state] ?? '');
+      const tone = draft.current ? 'accent' : draft.state === 'accepted' ? 'success' : draft.state === 'draft' ? 'warn' : 'muted';
+      return `<div class="update-item chapter-item"><details class="chapter"${draft.current ? ' open' : ''}><summary>${badge(label, tone)} <span>${draft.created_at.toISOString().replace('T', ' ').slice(0, 16)} UTC</span></summary>
       <p class="chapter-text">${escape(draft.body)}</p>${draft.state === 'draft' && canReview ? `<form class="actions" method="post" action="${base}/decision">
-      ${episodeField}${hidden('kind', kind)}${hidden('id', draft.id)}${hidden('expected', current)}<button class="primary" name="decision" value="accept">采用</button><button class="secondary" name="decision" value="reject">拒绝</button></form>` : ''}</details>`).join('');
-    return response.send(studioFrame(response, '写作', `<a class="back" href="/projects/${encodeURIComponent(id)}">返回项目</a><header class="heading"><h1>${escape(response.locals.project.name)}</h1><a class="primary" href="/projects/${encodeURIComponent(id)}/production">下一步：资产库</a></header>
-      <nav class="version-links" aria-label="文档类型">${tabs}</nav>${episodeTabs}<section><h2>${selected ? `第 ${selected.number} 集 · ` : ''}${documentKinds[kind]}</h2>${generate}${items || '<p>暂无稿件</p>'}
-      ${canEdit ? `<details class="chapter"><summary>新增草稿</summary><form class="fields book-form" method="post" action="${base}/drafts">
-      ${episodeField}${hidden('kind', kind)}<label>稿件正文<textarea name="body" rows="12" maxlength="${documentLimit}" required>${escape(script?.body ?? '')}</textarea></label><button class="primary">保存草稿</button></form></details>` : ''}${scenes}</section>`, 'writing', episode));
+      ${episodeField}${hidden('kind', kind)}${hidden('id', draft.id)}${hidden('expected', current)}<button class="primary" name="decision" value="accept">采用</button><button class="secondary" name="decision" value="reject">拒绝</button></form>` : ''}</details></div>`;
+    }).join('');
+    return response.send(studioFrame(response, '写作', `<a class="back" href="/projects/${encodeURIComponent(id)}">← 返回项目</a>
+      ${panelTitle(escape(response.locals.project.name), '剧本创作 · 稿件与分集管理', `<a class="btn btn-primary" href="/projects/${encodeURIComponent(id)}/production">下一步：资产库</a>`)}
+      <div class="tabs-wrap">${tabs}${episodeTabs}</div>
+      <section class="writing-board"><div class="section-head"><h2>${selected ? `第 ${selected.number} 集 · ` : ''}${documentKinds[kind]}</h2><span>${drafts.length} 份稿件</span></div>
+      ${generate}${items ? `<div class="update-list">${items}</div>` : emptyState('暂无稿件')}
+      ${canEdit ? `<details class="chapter chapter-item composer-inline"><summary>新增草稿</summary><form class="fields book-form" method="post" action="${base}/drafts">
+      ${episodeField}${hidden('kind', kind)}<label>稿件正文<textarea name="body" rows="12" maxlength="${documentLimit}" required>${escape(script?.body ?? '')}</textarea></label><button class="primary">保存草稿</button></form></details>` : ''}${scenes}
+      ${noticeBar('稿件采用后进入分集制作；未确认草稿不会自动拆镜或触发付费生成。')}</section>`, 'writing', episode));
   });
 
   router.post<{ projectId: string }>([`${path}/scenes`, `/api${path}/scenes`], async (request, response) => {

@@ -3,7 +3,10 @@
 This repository uses npm workspaces:
 
 - [`packages/agentic`](packages/agentic): the reusable `@agentic-box/core` framework.
+- [`agentic-java`](agentic-java): standalone Java 17/Maven port of the agent runtime; see its compatibility matrix.
 - [`apps`](apps): the `@agentic-box/theater` application workspace, including its frontend, backend, and database migrations.
+
+The theater's [unified comic and short-drama system design](docs/architecture/drama-system-detailed-design.md) documents the production workflow, architecture, and release criteria.
 
 Applications depend on the core through its public exports; the core does not
 depend on application code. Install once from the repository root with `npm ci`.

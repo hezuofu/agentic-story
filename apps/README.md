@@ -1,5 +1,7 @@
 # 剧场工作台
 
+平台架构、制作链路与验收标准见[漫剧与短剧平台系统详细设计](../docs/architecture/drama-system-detailed-design.md)。本文维护运行与部署操作。
+
 开发环境默认使用 PGlite，在进程内运行 PostgreSQL，数据存放于 `apps/.tmp/postgres`。`STORY_DB_DIR` 可指定其他目录。工作台启动时自动应用迁移。同一个数据目录由一个进程独占，使用账号管理命令时先停止工作台。
 
 剧场 workspace 位于 `apps/`，包名 `@agentic-box/theater` 不变。旧工作目录升级时，停掉仍使用 `apps/story` 的进程，保留原 `.tmp` 下的数据库与媒体，并更新指向旧目录的 `STORY_DB_DIR`、`STORY_MEDIA_DIR` 和自定义启动命令。直接启动的入口是 `apps/backend/dist/server.js`。
@@ -32,7 +34,7 @@ API 位于 `/api/books`。导入接受 `title` 和 `text`。章节修订提交�
 
 在分集页，可在场次末尾新增镜头、在场内上下移动镜头，或确认后移除镜头。每次操作生成独立草稿，场次至少保留一镜，分镜最多 250 镜。结构草稿（包括提交结构化 JSON）不会按镜头编号继承已采用素材、候选或生成任务。原版记录和已有时间线保持不变；采用草稿后，可重新为镜头选择素材，并在时间线页面显式更新画面轨。
 
-媒体与成片需要 `ffmpeg` 和 `ffprobe` 在 PATH 中，也可设置 `FFMPEG_PATH`、`FFPROBE_PATH`。上传和生成素材保存在 `STORY_MEDIA_DIR`，本地默认 `apps/.tmp/media`。生成设置包括 `STORY_MEDIA_BASE_URL`、`STORY_MEDIA_API_KEY`、`STORY_IMAGE_MODEL`、`STORY_VIDEO_MODEL`、`STORY_AUDIO_MODEL`。Agnes Video 2.5 Flash 的文生视频模式设置 `STORY_VIDEO_PROTOCOL=agnes` 和 `STORY_VIDEO_MODEL=agnes-video-2.5-flash`。远程结果另有下载域名时通过 `STORY_MEDIA_RESULT_HOSTS` 配置。`STORY_MEDIA_DAILY_LIMIT` 默认每天每工作区 8 次供应商调用。
+媒体与成片需要 `ffmpeg` 和 `ffprobe` 在 PATH 中，也可设置 `FFMPEG_PATH`、`FFPROBE_PATH`。上传和生成素材保存在 `STORY_MEDIA_DIR`，本地默认 `apps/.tmp/media`。 项目文件页 `/projects/:projectId/files` 还支持把 Markdown、PDF、Office 文档、压缩包等任意文件存入同一目录（单件仍限 40 MiB），文件名、MIME、大小和 SHA-256 键写入数据库，下载时保留原文件名。查看者只能读取，编辑者及管理员可上传和删除。生成设置包括 `STORY_MEDIA_BASE_URL`、`STORY_MEDIA_API_KEY`、`STORY_IMAGE_MODEL`、`STORY_VIDEO_MODEL`、`STORY_AUDIO_MODEL`。Agnes Video 2.5 Flash 的文生视频模式设置 `STORY_VIDEO_PROTOCOL=agnes` 和 `STORY_VIDEO_MODEL=agnes-video-2.5-flash`。远程结果另有下载域名时通过 `STORY_MEDIA_RESULT_HOSTS` 配置。`STORY_MEDIA_DAILY_LIMIT` 默认每天每工作区 8 次供应商调用。
 
 ### S3 兼容媒体存储
 
@@ -42,7 +44,7 @@ API 位于 `/api/books`。导入接受 `title` 和 `text`。章节修订提交�
 
 `STORY_S3_CACHE_DIR` 默认 `apps/.tmp/s3-cache`，按端点、区域、桶和前缀隔离。生成参考图、ZIP 和 FFmpeg 都需要本地文件，单件上限 40 MiB；缓存总量不自动淘汰，需监控磁盘并留出成片临时空间。只在所有使用该缓存的进程停止后清理缓存。S3 模式禁止使用仅覆盖本地媒体的嵌入式备份命令；数据库和对象桶应分别备份，并成对验证恢复。
 
-用专用测试桶运行 `STORY_TEST_S3=1` 模式：配置专用 `STORY_S3_PREFIX`，并让测试身份仅能读写该前缀下的对象。在 PowerShell 设置 `$env:STORY_TEST_S3 = '1'` 后执行 `npm run test:e2e -w @agentic-box/theater -- e2e/production.spec.ts`，结束后清除此变量。每个用例在配置的前缀下创建独立的 `e2e-` 子前缀；测试后按桶的生命周期策略或运维流程清理这些对象。此回归使用固定的生成测试数据，不要求真实模型凭据。
+用专用测试桶运行 `STORY_TEST_S3=1` 模式：配置桶与区域（兼容服务还须配置端点），并显式设置 `STORY_TEST_S3_PREFIX`。测试不回退到应用的 `STORY_S3_PREFIX`；测试身份只应能读写专用前缀。在 PowerShell 设置 `$env:STORY_TEST_S3 = '1'` 后执行 `npm run test:e2e -w @agentic-box/theater -- e2e/production.spec.ts`，结束后清除测试变量。用例在独立的 `e2e-` 子前缀中覆盖素材、成片、迁移重跑及空缓存回读；测试数据由本地夹具生成，不请求真实模型。按测试桶生命周期策略或运维流程清理测试对象。
 
 设置 `STORY_LOCAL_ENGLISH_TTS=1` 可使用带 `flite` 滤镜的 FFmpeg 生成英文旁白。配置远程音频模型后，音频任务走远程适配器。
 
@@ -53,6 +55,8 @@ API 位于 `/api/books`。导入接受 `title` 和 `text`。章节修订提交�
 首次从已采用的镜头创建时间线时，优先使用视频，其次使用参考图；已采用的独立镜头音频按镜头起点排列，长音频在镜头边界截断，短音频结束后留白。更新轨道默认只更新画面，保留音频和字幕。勾选「用镜头音频替换现有音轨」可将整条音频轨重新按分镜排布，原时间线及其导出不变。没有已采用镜头音频时，不允许用空轨替换。预览和最终 MP4 按项目画幅输出。
 
 本地预览可设置 `STORY_DEV_LOGIN=1`，使用 `studio@localhost.test` / `AgenticStory2026` 登录独立的开发工作区。该选项仅允许本机回环地址、嵌入式数据库和非生产环境。
+
+工作台的顶部导航进入项目、书库和工作区，主题按钮保存当前浏览器的明暗偏好。项目功能栏的「发行与本地化」列出已完成的成片导出，可以回到时间线观看该版本，或下载对应的 MP4 和 WebVTT。多语言制作及渠道发布排期见 [研发计划](../docs/architecture/development-plan.md#多平台与全球发行排期)。
 
 短剧工作台按「剧本大纲 → 资产库 → 分集视频」推进。资产库按人物、地点、道具和造型筛选，候选图片经采用才成为当前资产。进入分集后，先采用分镜，再勾选或全选镜头提交已配置的媒体生成任务。所有镜头采用画面后，可创建时间线；已有时间线时，分集页的预览和 MP4 导出均使用当前保存的剪辑，不会重新导入镜头。需要同步镜头画面时，在时间线页显式更新画面轨。
 
@@ -80,7 +84,7 @@ npm start -w @agentic-box/theater
 
 1. 暂停应用写入和任务进程。在同一停写窗口内，用 `pg_dump -Fc` 备份 PostgreSQL，并保存媒体目录快照或复制 S3 专用前缀下的对象。记录配对的数据库备份和媒体快照标识。
 2. 用 `pg_restore --exit-on-error` 将备份恢复到独立空库，同时将媒体恢复到隔离目录或 S3 测试前缀，保留原存储键。设置恢复环境的 `DATABASE_URL` 和媒体配置。使用 S3 时将 `STORY_S3_CACHE_DIR` 指向空目录。
-3. 构建后从仓库根目录运行 `node apps/backend/dist/admin.js media-verify-restore`。命令检查数据库引用的全部独立媒体对象和成功导出的成片，遇到缺失、不可读或内容不一致时返回非零退出码。
+3. 构建后从仓库根目录运行 `node apps/backend/dist/admin.js media-verify-restore`。命令检查数据库引用的全部独立媒体对象和成功导出的成片，遇到缺失、不可读或内容不一致时返回非零退出码。S3 模式从桶中流式读取并校验，不命中也不填充本地缓存；下一步仍须用空缓存验证应用实际播放和导出。
 4. 启动恢复环境，用测试账号打开历史成片，检查实际回放、字幕和下载。用部署环境的 FFmpeg 导出一份成片，核对时长、音轨定位及字幕时间点，再实测失败后的重试。
 
 ```powershell

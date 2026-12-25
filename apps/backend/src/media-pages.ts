@@ -8,6 +8,7 @@ import { LocalMediaStore, type MediaKind, mediaLimit } from './media-store.js';
 import { episodeBoards, productionData } from './production.js';
 import { getProject } from './projects.js';
 import { escapeHtml as e, problemView } from './views.js';
+import { badge, coverArt, noticeBar, panelTitle } from './ui.js';
 import { studioFrame } from './studio.js';
 import { WritingError, writingText } from './writing.js';
 
@@ -38,17 +39,20 @@ export function mediaRoutes(db: Database, store: LocalMediaStore, provider?: Med
     const { jobs, assets } = await mediaList(db, identity, project);
     if (request.path.startsWith('/api/')) return response.json({ jobs, assets });
     const root = base(project);
-    const tracks = assets.map((asset) => `<li>${types[asset.kind]} · ${e(asset.name)} · 版本 ${asset.version}
-      <a href="${root}/assets/${encode(asset.id)}/${asset.version}">打开</a>
-      ${asset.kind === 'image' ? `<img class="asset-image" src="${root}/assets/${encode(asset.id)}/${asset.version}" alt="${e(asset.name)}" loading="lazy">`
-        : `<${asset.kind} controls preload="none" src="${root}/assets/${encode(asset.id)}/${asset.version}"></${asset.kind}>`}</li>`).join('');
+    const tracks = assets.map((asset) => `<div class="take"><div class="cover">${asset.kind === 'image'
+      ? `<img class="asset-image" src="${root}/assets/${encode(asset.id)}/${asset.version}" alt="${e(asset.name)}" loading="lazy">`
+      : `<div class="art">${coverArt(asset.name + asset.id, 'wide')}</div><${asset.kind} controls preload="none" src="${root}/assets/${encode(asset.id)}/${asset.version}"></${asset.kind}>`}
+      <div class="scrim"></div></div><div class="foot"><span>${types[asset.kind]} · ${e(asset.name)} · v${asset.version}</span>
+      <a class="link-btn accent" href="${root}/assets/${encode(asset.id)}/${asset.version}">打开</a></div></div>`).join('');
     const list = jobs.map((job) => {
       const action = `${root}/jobs/${encode(job.id)}`;
-      return `<li id="task-${encode(job.id)}">${types[job.kind]} · ${e(job.model)} · ${statuses[job.status]} · 尝试 ${job.attempts}${job.error ? `<p>${e(job.error)}</p>` : ''}
+      const tone = job.status === 'succeeded' ? 'success' : job.status === 'failed' ? 'danger' : ['queued', 'running', 'needs_review'].includes(job.status) ? 'warn' : 'muted';
+      return `<div class="update-item" id="task-${encode(job.id)}"><div class="update-info"><div class="t">${types[job.kind]} · ${e(job.model)} · 尝试 ${job.attempts}</div>
+        ${job.error ? `<div class="d">${e(job.error)}</div>` : ''}</div>${badge(statuses[job.status], tone)}
         ${['failed', 'queued', 'running', 'needs_review'].includes(job.status) ? `<form class="actions" action="${action}" method="post">${job.status === 'needs_review'
           ? `<label>供应商任务编号<input name="remote" required maxlength="200" value="${e(job.remote_id ?? '')}"></label><button class="secondary" name="intent" value="reconcile">恢复查询</button>`
           : job.status === 'failed' ? '<button class="secondary" name="intent" value="retry">重试</button>'
-            : '<button class="secondary" name="intent" value="cancel">停止本地处理</button>'}</form>` : ''}</li>`;
+            : '<button class="secondary" name="intent" value="cancel">停止本地处理</button>'}</form>` : ''}</div>`;
     }).join('');
     const formats = Object.entries(types).map(([key, label]) => `<option value="${key}">${label}</option>`).join('');
     const models = Object.entries(provider?.models ?? {}).filter(([, model]) => Boolean(model));
@@ -68,10 +72,13 @@ export function mediaRoutes(db: Database, store: LocalMediaStore, provider?: Med
       const links = episodes.filter((episode) => episode.adopted_board).map((episode) => `<li><a href="${root}?episode=${encode(episode.id)}">第 ${episode.number} 集 · ${e(episode.title)}</a></li>`).join('');
       generate = links ? `<ul class="book-list">${links}</ul>` : '<p>暂无已采用分镜</p>';
     }
-    return response.send(studioFrame(response, '媒体', `<a class="back" href="/projects/${encode(project)}">返回项目</a><h1>媒体与生成</h1>
-      <section><h2>生成</h2>${generate}<p><a href="${e(request.originalUrl)}">刷新状态</a></p>${list ? `<ul class="book-list">${list}</ul>` : '<p>暂无任务</p>'}</section>
-      <section><h2>素材</h2>${tracks ? `<ul class="book-list">${tracks}</ul>` : '<p>暂无素材</p>'}
-      <form class="fields form-view" id="media-upload" action="/api${root}/assets"><label>名称<input name="name" maxlength="120" required></label><label>类型<select name="kind">${formats}</select></label>
+    return response.send(studioFrame(response, '媒体', `<a class="back" href="/projects/${encode(project)}">← 返回项目</a>
+      ${panelTitle('媒体生成中心', '同一镜头多 Take 对比 · 采纳前可查看输入快照与状态', `<a class="btn btn-ghost btn-sm" href="${e(request.originalUrl)}">刷新状态</a>`)}
+      <section><div class="section-head"><h2>生成任务</h2><span>按最近状态排序</span></div><div class="composer composer-inline">${generate}</div>
+      ${list ? `<div class="update-list">${list}</div>` : noticeBar('暂无生成任务。')}</section>
+      <section><div class="section-head"><h2>素材库</h2><span>${assets.length} 个版本</span></div>
+      ${tracks ? `<div class="take-grid">${tracks}</div>` : '<p class="empty">暂无素材</p>'}
+      <form class="fields composer composer-inline" id="media-upload" action="/api${root}/assets"><label>名称<input name="name" maxlength="120" required></label><label>类型<select name="kind">${formats}</select></label>
       <label>文件<input name="file" type="file" required></label><button class="secondary">上传素材</button><p role="status"></p></form>
       <script type="module" src="/upload.js"></script></section>`, 'media', typeof request.query.episode === 'string' ? request.query.episode : undefined));
   });

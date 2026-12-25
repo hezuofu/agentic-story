@@ -26,18 +26,28 @@ it('isolates reviewers and editors and keeps approval notifications unique', asy
     const workspace = await provisionAccount(db, 'owner@example.test', password);
     await provisionAccount(db, 'editor@example.test', password);
     await provisionAccount(db, 'reviewer@example.test', password);
+    await provisionAccount(db, 'viewer@example.test', password);
     const post = (path: string, body: object, cookie?: string) => fetch(new URL(path, origin), { method: 'POST', redirect: 'manual',
       headers: { Origin: origin.origin, 'Content-Type': 'application/json', ...(cookie ? { Cookie: cookie } : {}) }, body: JSON.stringify(body) });
     const login = async (who: string) => (await post('/login', { email: `${who}@example.test`, password })).headers.get('set-cookie')!.split(';')[0];
     const owner = await login('owner');
     const editor = await login('editor');
     const reviewer = await login('reviewer');
+    const viewer = await login('viewer');
     expect((await post('/team/select', { workspace }, editor)).status).toBe(404);
-    for (const role of ['editor', 'reviewer']) expect((await post('/team/members', { email: `${role}@example.test`, role, active: 'true' }, owner)).status).toBe(303);
+    for (const role of ['editor', 'reviewer', 'viewer']) expect((await post('/team/members', { email: `${role}@example.test`, role, active: 'true' }, owner)).status).toBe(303);
     expect((await post('/team/select', { workspace }, editor)).status).toBe(303);
     expect((await post('/team/select', { workspace }, reviewer)).status).toBe(303);
+    expect((await post('/team/select', { workspace }, viewer)).status).toBe(303);
     expect((await post('/api/projects', { name: 'Denied' }, reviewer)).status).toBe(403);
     const project = await (await post('/api/projects', { name: 'Shared production' }, editor)).json();
+    const filePath = `/api/projects/${project.id}/files`;
+    const upload = (cookie: string) => fetch(new URL(`${filePath}?name=notes.txt`, origin), { method: 'POST',
+      headers: { Origin: origin.origin, Cookie: cookie, 'Content-Type': 'text/plain' }, body: 'project notes' });
+    expect((await upload(editor)).status).toBe(201);
+    const files = await fetch(new URL(filePath, origin), { headers: { Cookie: viewer } });
+    expect((await files.json()).files.map((file: { name: string }) => file.name)).toEqual(['notes.txt']);
+    expect((await upload(viewer)).status).toBe(403);
     const path = `/api/projects/${project.id}/writing`;
     const draft = await (await post(`${path}/drafts`, { kind: 'script', body: 'Shared script' }, editor)).json();
     const decision = { kind: 'script', id: draft.id, expected: '', decision: 'accept' };

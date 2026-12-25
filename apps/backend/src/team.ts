@@ -1,6 +1,7 @@
 import type { Identity, WorkspaceRole } from './accounts.js';
 import type { Database } from './db.js';
 import { escapeHtml, frame, problemView } from './views.js';
+import { badge, galleryHead, noticeBar, panelTitle } from './ui.js';
 import { Router, type ErrorRequestHandler, type Response } from 'express';
 import { WritingError, writingText } from './writing.js';
 
@@ -13,6 +14,7 @@ const events: Record<string, string> = { 'generation.succeeded': '生成成功',
 export function mayWrite(role: WorkspaceRole, method: string, path: string) {
   if (['GET', 'HEAD', 'OPTIONS'].includes(method) || /^\/(logout|team\/(select|read))\/?$/i.test(path)) return true;
   if (/^\/team(?:\/|$)/i.test(path)) return role === 'owner';
+  if (/^\/(?:api\/)?projects\/[^/]+\/files(?:\/|$)/i.test(path)) return role !== 'viewer';
   if (/^\/(?:api\/)?projects\/[^/]+\/production\/entities\/[^/]+\/media\/?$/i.test(path)) return role !== 'viewer';
   const decision = /^\/(?:api\/)?projects\/[^/]+\/(writing\/decision|production\/episodes\/[^/]+\/(adoption|shot-media))\/?$/i.test(path);
   return role === 'owner' || (decision ? role === 'reviewer' : role === 'editor');
@@ -47,23 +49,28 @@ export function teamRoutes(db: Database, switchWorkspace: (response: Response, w
       FROM story_notifications n JOIN story_projects p ON p.workspace_id = n.workspace_id AND p.id = n.project_id
       LEFT JOIN story_notification_reads r ON r.notification_id = n.id AND r.user_id = $2
       WHERE n.workspace_id = $1 ORDER BY n.id DESC LIMIT 100`, [identity.workspace_id, identity.id]);
-    const notificationList = notices.map((notice) => `<li><a href="/projects/${encodeURIComponent(notice.project_id)}">${escapeHtml(notice.name)}</a> · ${escapeHtml(events[notice.event] ?? notice.event)}
-      ${notice.unread ? `<form action="/team/read" method="post"><input type="hidden" name="id" value="${notice.id}"><button class="secondary">标为已读</button></form>` : ' · 已读'}</li>`).join('');
+    const notificationList = notices.map((notice) => `<div class="update-item"><div class="update-info"><div class="t"><a href="/projects/${encodeURIComponent(notice.project_id)}">${escapeHtml(notice.name)}</a></div>
+      <div class="d">${escapeHtml(events[notice.event] ?? notice.event)}</div></div>${notice.unread ? badge('未读', 'accent') : badge('已读')}
+      ${notice.unread ? `<form action="/team/read" method="post"><input type="hidden" name="id" value="${notice.id}"><button class="btn btn-ghost btn-sm">标为已读</button></form>` : ''}</div>`).join('');
     let configuration = '';
     if (identity.role === 'owner') {
       const { rows: members } = await db.query<Member>(`SELECT u.email, m.role, m.active FROM story_workspace_members m
         JOIN story_users u ON u.id = m.user_id WHERE m.workspace_id = $1 ORDER BY u.email`, [identity.workspace_id]);
       const roleOptions = Object.entries(roles).filter(([role]) => role !== 'owner').map(([role, name]) => `<option value="${role}">${name}</option>`).join('');
-      const memberList = members.map((member) => `<li>${escapeHtml(member.email)} · ${roles[member.role]}${member.active ? '' : ' · 已停用'}</li>`).join('');
-      configuration = `<section><h2>成员</h2><ul class="book-list">${memberList}</ul><form class="fields form-view" action="/team/members" method="post">
+      const memberList = members.map((member) => `<div class="check-row"><span class="state ${member.active ? 'ok' : 'miss'}"></span><span>${escapeHtml(member.email)}</span>
+        <span class="desc">${roles[member.role]}${member.active ? '' : ' · 已停用'}</span></div>`).join('');
+      configuration = `<section>${panelTitle('成员', `${members.length} 位成员`, '')}
+        <div class="check-list">${memberList}</div><form class="fields composer composer-inline" action="/team/members" method="post">
         <label>已有账号<input name="email" type="email" maxlength="254" required></label><label>角色<select name="role">${roleOptions}</select></label>
         <label>状态<select name="active"><option value="true">启用</option><option value="false">停用</option></select></label><button class="secondary">保存成员</button></form></section>
-        <section><h2>生成配额</h2><p>过去 24 小时已尝试 ${quota.used} 次</p><form class="fields form-view" action="/team/quota" method="post">
+        <section>${panelTitle('生成配额', `过去 24 小时已尝试 ${quota.used} 次`)}<form class="fields composer composer-inline" action="/team/quota" method="post">
         <label>24 小时上限<input type="number" min="1" max="1000" name="limit" value="${quota.media_daily_limit ?? ''}"></label><button class="secondary">保存配额</button></form></section>`;
     }
-    return response.send(frame('工作区', `<h1>工作区</h1><form class="fields form-view" action="/team/select" method="post"><label>当前工作区<select name="workspace">${spaceOptions}</select></label>
-      <button class="secondary">切换工作区</button></form><p>当前角色 · ${roles[identity.role]}</p>${configuration}
-      <section><h2>通知</h2>${notificationList ? `<ul class="book-list">${notificationList}</ul>` : '<p>暂无通知</p>'}</section>`, identity));
+    return response.send(frame('工作区', `<div class="page form-page">${galleryHead('工作区', '成员、配额与项目通知统一管理')}
+      <section class="field-grid"><div class="field"><form class="fields" action="/team/select" method="post"><label>当前工作区<select name="workspace">${spaceOptions}</select></label>
+      <button class="secondary">切换工作区</button></form></div><div class="field"><label>当前角色</label><div class="field-value">${roles[identity.role]}</div></div></section>
+      ${configuration}
+      <section>${panelTitle('通知', `${notices.length} 条最近动态`)}${notificationList ? `<div class="update-list">${notificationList}</div>` : noticeBar('暂无通知')}</section></div>`, identity));
   });
   router.post('/team/select', async (request, response) => {
     if (!await switchWorkspace(response, writingText(request.body?.workspace, 256))) throw new WritingError(404, '工作区不可访问');
