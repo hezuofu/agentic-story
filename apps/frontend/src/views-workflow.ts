@@ -1,20 +1,21 @@
+import { html, t } from './i18n.js';
 /* 创作效率与 Agent 生态界面（批次 B / C，全部 mock 驱动，不连接后端） */
 import { M, S } from './store.js';
 import { art, badge, esc } from './format.js';
 import { API } from './api.js';
 
   function pt(title: string, sub = '', actions = '') {
-    return `<div class="panel-title"><div><h2>${title}</h2>${sub ? `<p>${sub}</p>` : ''}</div><div class="panel-actions">${actions || ''}</div></div>`;
+    return html`<div class="panel-title"><div><h2>${title}</h2>${sub ? html`<p>${sub}</p>` : ''}</div><div class="panel-actions">${actions || ''}</div></div>`;
   }
   function pills(items: string[][], action: string, active: string) {
-    return `<div class="tabs-bar">${items.map(([k, label]) => `<button class="count-tab${active === k ? ' data-active' : ''}" data-action="${action}" data-value="${esc(k)}">${esc(label)}</button>`).join('')}</div>`;
+    return html`<div class="tabs-bar">${items.map(([k, label]) => `<button class="count-tab${active === k ? ' data-active' : ''}" data-action="${action}" data-value="${esc(k)}">${esc(label)}</button>`).join('')}</div>`;
   }
   /* LIVE 模式：显示本页对应的服务端只读数据与条目数，避免 mock 文案与真实基线混淆 */
   function liveBar(key: string, path?: string) {
     if (!API || !API.enabled) return '';
     const items = (S().live && S().live[key]) || [];
     const latest = items[0] ? String(items[0].id || items[0].entity_id || items[0].name || '').slice(0, 8) : '';
-    return `<div class="notice-bar api-source">数据源：GET /workflow/${esc(path || key)} · 服务端 ${items.length} 项${latest ? `（最新 ${esc(latest)}）` : '，暂无记录'}；写操作由服务端判定 409 / 402 与幂等。</div>`;
+    return html`<div class="notice-bar api-source">数据源：GET /workflow/${esc(path || key)} · 服务端 ${items.length} 项${latest ? `（最新 ${esc(latest)}）` : '，暂无记录'}；写操作由服务端判定 409 / 402 与幂等。</div>`;
   }
 
   /* ============ F02 证据级 Story Bible / 原文修订可追溯 ============ */
@@ -35,10 +36,10 @@ import { API } from './api.js';
     const s = S(), cat = s.bibleTab || 'character';
     const list = bibleItems.filter((x) => x.cat === cat);
     const selected = list.find((x) => x.name === s.bibleItem) || list[0];
-    return `<div class="page wf-page">
+    return html`<div class="page wf-page">
       ${liveBar('bible', 'bible')}
-      ${pt('Story Bible · 证据级故事知识库', '每条事实绑定原文证据与章节修订；人工确认内容受保护，原文修订可追溯',
-        `<a class="btn btn-ghost btn-sm" href="#/books">← 书库</a><button class="btn btn-quiet btn-sm" data-action="wf-evidence" data-value="${esc(selected.name)}">查看原文证据</button>`)}
+      ${pt(t('Story Bible · 证据级故事知识库'), t('每条事实绑定原文证据与章节修订；人工确认内容受保护，原文修订可追溯'),
+        html`<a class="btn btn-ghost btn-sm" href="#/books">← 书库</a><button class="btn btn-quiet btn-sm" data-action="wf-evidence" data-value="${esc(selected.name)}">查看原文证据</button>`)}
       ${pills(bibleCats, 'wf-bible-tab', cat)}
       <div class="wf-2col">
         <div class="card card-pad"><h3 style="font-size:14px;margin-bottom:10px">${esc(bibleCats.find((x) => x[0] === cat)?.[1] ?? '')} · ${list.length} 条事实</h3>
@@ -55,8 +56,8 @@ import { API } from './api.js';
           <div class="wf-quote">「按官方模板，一个字都不能改。」敖光把盖章文件推过来，玉简上的朱印还没干透。</div>
           <div class="notice-bar" style="margin-top:14px">原文修订只追加新版本，不改写冻结快照；人工确认内容在重排与复用中受保护。</div></div>
       </div>
-      ${pt('原文修订可追溯', '章节乐观锁：并发编辑返回 409，不覆盖他人修改')}
-      <div class="list">${M().chapters.map((c) => `<div class="list-item"><span class="rev num">${String(c.number).padStart(2, '0')}</span>
+      ${pt(t('原文修订可追溯'), t('章节乐观锁：并发编辑返回 409，不覆盖他人修改'))}
+      <div class="list">${M().chapters.map((c) => html`<div class="list-item"><span class="rev num">${String(c.number).padStart(2, '0')}</span>
         <div class="grow"><div class="t">${esc(c.title)}</div><div class="d">${c.words} 字 · ${c.evidence} 条原文证据 · 快照 rev-${String(c.number).padStart(2, '0')}</div></div>
         ${badge(c.status, c.status === '已采用' ? 'success' : c.status === '待审核' ? 'warn' : 'muted')}
         <button class="btn btn-quiet btn-sm" data-action="wf-evidence" data-value="${esc(c.title)}">回读证据</button></div>`).join('')}</div>
@@ -75,10 +76,10 @@ import { API } from './api.js';
     const mention = s.promptMention || '林歌';
     const shot = m.shots.find((x) => x.index === (s.promptShot || 0)) || m.shots[0];
     const composed = `${shot.framing}，${shot.prompt}｜@${mention} · ${blocks.map((b) => (promptBlocks.find((x) => x[0] === b) || [])[1]).join(' / ')}`;
-    return `<div class="page wf-page">
+    return html`<div class="page wf-page">
       ${liveBar('prompts', 'prompts')}
-      ${pt('组合式提示词工作台', '把提示词拆成可组合块，@角色名 映射到固定资产版本；保存后生成不可变版本，避免重排后串镜',
-        `<a class="btn btn-ghost btn-sm" href="#/studio/prompt">← 提示词设定</a><button class="btn btn-primary btn-sm" data-action="wf-prompt-save">保存为不可变版本</button>`)}
+      ${pt(t('组合式提示词工作台'), t('把提示词拆成可组合块，@角色名 映射到固定资产版本；保存后生成不可变版本，避免重排后串镜'),
+        html`<a class="btn btn-ghost btn-sm" href="#/studio/prompt">← 提示词设定</a><button class="btn btn-primary btn-sm" data-action="wf-prompt-save">保存为不可变版本</button>`)}
       <div class="wf-3col">
         <div class="card card-pad"><h3 style="font-size:14px;margin-bottom:10px">提示词块</h3>
           <div class="wf-blocks">${promptBlocks.map(([k, label, sample]) => `<button class="wf-block${blocks.includes(k) ? ' on' : ''}" data-action="wf-block" data-value="${k}">
@@ -94,12 +95,12 @@ import { API } from './api.js';
         <div class="card card-pad"><h3 style="font-size:14px;margin-bottom:10px">镜头与固定版本</h3>
           <div class="list">${m.shots.map((x) => `<div class="list-item${shot.index === x.index ? ' wf-selected' : ''}" data-action="wf-prompt-shot" data-value="${x.index}" style="cursor:pointer">
             <div class="grow"><div class="t">${esc(x.title)} · ${esc(x.framing)}</div><div class="d">${esc(x.prompt.slice(0, 26))}…</div></div><span class="chip num">${x.seconds}s</span></div>`).join('')}</div>
-          <div class="wf-versionlist">${(s.promptVersions || ['pv-01 · 近景冷白屏幕反光']).map((v) => `<span class="version-chip">${esc(v)}</span>`).join('')}</div></div>
+          <div class="wf-versionlist">${(s.promptVersions || ['pv-01 · 近景冷白屏幕反光']).map((v) => html`<span class="version-chip">${esc(v)}</span>`).join('')}</div></div>
       </div>
-      ${pt('提示词库', '已保存的不可变版本可在模板与技能中复用')}
-      <div class="list">${(s.promptLibrary || []).length ? (s.promptLibrary || []).map((x, i) => `<div class="list-item"><span class="rev num">${String(i + 1).padStart(2, '0')}</span>
+      ${pt(t('提示词库'), t('已保存的不可变版本可在模板与技能中复用'))}
+      <div class="list">${(s.promptLibrary || []).length ? (s.promptLibrary || []).map((x, i) => html`<div class="list-item"><span class="rev num">${String(i + 1).padStart(2, '0')}</span>
         <div class="grow"><div class="t">${esc(x.name)}</div><div class="d">${esc(x.text.slice(0, 70))}…</div></div>${badge('不可变', 'accent')}</div>`).join('')
-        : '<div class="empty-state"><p>尚未保存版本，点击右上角「保存为不可变版本」</p></div>'}</div>
+        : html`<div class="empty-state"><p>尚未保存版本，点击右上角「保存为不可变版本」</p></div>`}</div>
     </div>`;
   }
 
@@ -112,13 +113,13 @@ import { API } from './api.js';
   ];
   function renderVoices() {
     const s = S(), slots = s.voiceSlots || {};
-    return `<div class="page wf-page">
+    return html`<div class="page wf-page">
       ${liveBar('voices', 'voices')}
-      ${pt('角色声线槽与逐句重做', '每个角色绑定固定声线；逐句重做只影响选中句子，局部同步保留其他剪辑、音频与字幕',
-        `<a class="btn btn-ghost btn-sm" href="#/studio/timeline">← 时间线</a><button class="btn btn-primary btn-sm" data-action="wf-local-sync">局部同步选中镜头</button>`)}
+      ${pt(t('角色声线槽与逐句重做'), t('每个角色绑定固定声线；逐句重做只影响选中句子，局部同步保留其他剪辑、音频与字幕'),
+        html`<a class="btn btn-ghost btn-sm" href="#/studio/timeline">← 时间线</a><button class="btn btn-primary btn-sm" data-action="wf-local-sync">局部同步选中镜头</button>`)}
       <div class="wf-2col">
         <div class="card card-pad"><h3 style="font-size:14px;margin-bottom:10px">角色声线槽</h3>
-          <div class="list">${voiceChars.map((v) => `<div class="list-item"><div class="grow"><div class="t">${esc(v.name)} · ${esc(v.voice)}</div><div class="d">${esc(slots[v.name] || v.model)}</div></div>
+          <div class="list">${voiceChars.map((v) => html`<div class="list-item"><div class="grow"><div class="t">${esc(v.name)} · ${esc(v.voice)}</div><div class="d">${esc(slots[v.name] || v.model)}</div></div>
             ${badge(v.status, v.status === '已绑定' ? 'success' : 'warn')}
             <button class="btn btn-quiet btn-sm" data-action="wf-voice-bind" data-value="${esc(v.name)}">${slots[v.name] ? '更换' : '绑定声线'}</button></div>`).join('')}</div>
           <div class="notice-bar" style="margin-top:14px">声线槽绑定到固定输入版本；更换一个镜头后可局部同步，其他轨保持不变。</div></div>
@@ -127,14 +128,14 @@ import { API } from './api.js';
             ['镜头 01', '林歌', '（无声）手指悬在确认键上'],
             ['镜头 02', '敖光', '「按官方模板，一个字都不能改。」'],
             ['镜头 03', '阿九', '「可这份模板，上个月刚被改过。」'],
-          ].map(([shot, who, line], i) => `<div class="list-item"><span class="rev num">${String(i + 1).padStart(2, '0')}</span>
+          ].map(([shot, who, line], i) => html`<div class="list-item"><span class="rev num">${String(i + 1).padStart(2, '0')}</span>
             <div class="grow"><div class="t">${esc(shot)} · ${esc(who)}</div><div class="d">${esc(line)}</div></div>
             <button class="btn btn-quiet btn-sm" data-action="wf-line-redo" data-value="${i + 1}">逐句重做</button></div>`).join('')}</div>
           <p class="muted small" style="margin-top:12px">逐句重做进入待审候选，不覆盖已采用音轨、不创建任务、不扣费。</p></div>
       </div>
-      ${pt('导出交付检查联动', '字幕时间点与音轨位置由三轨时间线校验')}
+      ${pt(t('导出交付检查联动'), t('字幕时间点与音轨位置由三轨时间线校验'))}
       <div class="grid-3">${[['视频轨', '4 个镜头 · 720×1280'], ['音频轨', '3 句对白 · 声线槽已绑定'], ['字幕轨', '起止时间已校验']].map(([a, b]) =>
-        `<div class="card card-pad"><b style="font-size:14px">${a}</b><p class="muted small" style="margin-top:8px">${b}</p></div>`).join('')}</div>
+        html`<div class="card card-pad"><b style="font-size:14px">${a}</b><p class="muted small" style="margin-top:8px">${b}</p></div>`).join('')}</div>
     </div>`;
   }
 
@@ -145,22 +146,22 @@ import { API } from './api.js';
   ];
   function renderTemplateHub() {
     const m = M(), s = S(), reviews = s.skillReviews || {}, remix = s.remixCount || 0;
-    return `<div class="page wf-page">
+    return html`<div class="page wf-page">
       ${liveBar('templates', 'templates')}${liveBar('reviews', 'reviews')}
-      ${pt('模板 Remix 与技能生态', '模板复用写回原项目并通过审核；导入技能先进入待审列表；提示词版本沉淀为可复用条目',
-        `<a class="btn btn-ghost btn-sm" href="#/skills">← 技能墙</a><a class="btn btn-ghost btn-sm" href="#/skills/new">导入技能</a>`)}
-      ${pt('模板库 · Remix', `已 Remix ${remix} 次；复用候选写回原项目，通过审核后才生效`)}
-      <div class="grid-2">${m.templates.map((t) => `<article class="card card-pad"><div class="row"><h3 style="font-size:15px">${esc(t.name)}</h3>${badge(t.tag, 'accent')}</div>
+      ${pt(t('模板 Remix 与技能生态'), t('模板复用写回原项目并通过审核；导入技能先进入待审列表；提示词版本沉淀为可复用条目'),
+        html`<a class="btn btn-ghost btn-sm" href="#/skills">← 技能墙</a><a class="btn btn-ghost btn-sm" href="#/skills/new">导入技能</a>`)}
+      ${pt(t('模板库 · Remix'), `已 Remix ${remix} 次；复用候选写回原项目，通过审核后才生效`)}
+      <div class="grid-2">${m.templates.map((t) => html`<article class="card card-pad"><div class="row"><h3 style="font-size:15px">${esc(t.name)}</h3>${badge(t.tag, 'accent')}</div>
         <p class="muted small" style="margin:8px 0 14px">${esc(t.desc)}</p>
         <div class="row"><span class="small muted">被使用 <b class="num">${t.uses}</b> 次</span>
           <button class="btn btn-ghost btn-sm" style="margin-left:auto" data-action="wf-remix" data-value="${esc(t.id)}">Remix 到本项目</button></div></article>`).join('')}</div>
-      ${pt('技能导入审核', '导入与共享技能先进入待审列表，审核通过才出现在技能墙')}
-      <div class="list">${pendingSkills.map((x) => `<div class="list-item"><div class="grow"><div class="t">${esc(x.name)} · ${esc(x.from)}</div><div class="d">${esc(x.desc)}</div></div>
+      ${pt(t('技能导入审核'), t('导入与共享技能先进入待审列表，审核通过才出现在技能墙'))}
+      <div class="list">${pendingSkills.map((x) => html`<div class="list-item"><div class="grow"><div class="t">${esc(x.name)} · ${esc(x.from)}</div><div class="d">${esc(x.desc)}</div></div>
         ${reviews[x.id] ? badge(reviews[x.id] === 'approve' ? '已通过' : '已驳回', reviews[x.id] === 'approve' ? 'success' : 'danger')
           : `<button class="btn btn-ghost btn-sm" data-action="wf-skill-review" data-value="${x.id}:approve">通过</button><button class="btn btn-quiet btn-sm" data-action="wf-skill-review" data-value="${x.id}:reject">驳回</button>`}</div>`).join('')}</div>
-      ${pt('提示词库', '不可变版本可在模板、技能与镜头间复用')}
-      <div class="list">${(s.promptLibrary || []).length ? (s.promptLibrary || []).map((x) => `<div class="list-item"><div class="grow"><div class="t">${esc(x.name)}</div><div class="d">${esc(x.text.slice(0, 80))}…</div></div>${badge('不可变', 'accent')}</div>`).join('')
-        : '<div class="empty-state"><p>暂无条目，可在「组合式提示词工作台」保存</p></div>'}
+      ${pt(t('提示词库'), t('不可变版本可在模板、技能与镜头间复用'))}
+      <div class="list">${(s.promptLibrary || []).length ? (s.promptLibrary || []).map((x) => html`<div class="list-item"><div class="grow"><div class="t">${esc(x.name)}</div><div class="d">${esc(x.text.slice(0, 80))}…</div></div>${badge('不可变', 'accent')}</div>`).join('')
+        : html`<div class="empty-state"><p>暂无条目，可在「组合式提示词工作台」保存</p></div>`}
         <div class="list-item"><div class="grow"><div class="t">提示词工作台</div><div class="d">保存组合结果并绑定 @角色名 与固定输入版本</div></div>
           <a class="btn btn-quiet btn-sm" href="#/prompt-lab">打开 →</a></div></div>
     </div>`;
@@ -170,13 +171,13 @@ import { API } from './api.js';
   function renderEntityLock() {
     const m = M(), s = S(), locks = s.entityLocks || {}, wall = s.styleWall || '国风水墨动态漫';
     const picked = m.entities.slice(0, 6);
-    return `<div class="page wf-page">
+    return html`<div class="page wf-page">
       ${liveBar('locks', 'locks')}
-      ${pt('Entity Lock 与风格墙', '锁定实体后重排与复用保持身份一致；风格墙统一材质、光线与镜头语言',
-        `<a class="btn btn-ghost btn-sm" href="#/studio/assets">← 资产库</a><a class="btn btn-ghost btn-sm" href="#/assets/main">全局资产</a>`)}
+      ${pt(t('Entity Lock 与风格墙'), t('锁定实体后重排与复用保持身份一致；风格墙统一材质、光线与镜头语言'),
+        html`<a class="btn btn-ghost btn-sm" href="#/studio/assets">← 资产库</a><a class="btn btn-ghost btn-sm" href="#/assets/main">全局资产</a>`)}
       <div class="wf-2col">
         <div class="card card-pad"><h3 style="font-size:14px;margin-bottom:10px">实体锁定 · ${Object.keys(locks).filter((k) => locks[k]).length} / ${picked.length} 已锁定</h3>
-          <div class="list">${picked.map((e) => `<div class="list-item"><span class="wf-avatar"><div class="art">${art('asset-' + String((e.name.length % 40) + 1).padStart(2, '0'))}</div></span>
+          <div class="list">${picked.map((e) => html`<div class="list-item"><span class="wf-avatar"><div class="art">${art('asset-' + String((e.name.length % 40) + 1).padStart(2, '0'))}</div></span>
             <div class="grow"><div class="t">${esc(e.name)} · ${esc(m.entityKinds[e.kind])}</div><div class="d">v${e.adopted} 已采用 · ${e.affectedShots} 处镜头引用</div></div>
             ${badge(locks[e.id] ? '已锁定' : '未锁定', locks[e.id] ? 'success' : 'muted')}
             <button class="btn btn-quiet btn-sm" data-action="wf-lock" data-value="${esc(e.id)}">${locks[e.id] ? '解锁' : '锁定'}</button></div>`).join('')}</div>
@@ -205,10 +206,10 @@ import { API } from './api.js';
   ];
   function renderDirectorAgent() {
     const s = S(), step = s.agentStep == null ? -1 : s.agentStep;
-    return `<div class="page wf-page">
+    return html`<div class="page wf-page">
       ${liveBar('agent', 'agent')}${liveBar('mcp', 'mcp')}
-      ${pt('导演 Agent 与开放平台', 'Agent 只做规划与待审草稿，人类拍板后才采用；模型渠道解耦，MCP 工具只读或进入确认流程',
-        `<a class="btn btn-ghost btn-sm" href="#/cli">漫剧 CLI</a><button class="btn btn-primary btn-sm" data-action="wf-one-click">一键出集（报价确认）</button>`)}
+      ${pt(t('导演 Agent 与开放平台'), t('Agent 只做规划与待审草稿，人类拍板后才采用；模型渠道解耦，MCP 工具只读或进入确认流程'),
+        html`<a class="btn btn-ghost btn-sm" href="#/cli">漫剧 CLI</a><button class="btn btn-primary btn-sm" data-action="wf-one-click">一键出集（报价确认）</button>`)}
       <div class="wf-2col">
         <div class="card card-pad"><h3 style="font-size:14px;margin-bottom:12px">导演 Agent 规划</h3>
           <div class="wf-plan">${agentPlan.map(([t, d], i) => `<div class="wf-plan-step${i <= step ? ' done' : ''}" data-action="wf-agent-step" data-value="${i}">
@@ -224,8 +225,8 @@ import { API } from './api.js';
           <button class="btn btn-primary btn-sm" style="width:100%;margin-top:14px" data-action="wf-one-click">进入报价确认</button>
         </div>
       </div>
-      ${pt('MCP 开放接口注册表', '工具按权限分级；写操作必须进入报价或人工确认流程')}
-      <div class="list">${mcpTools.map(([name, desc]) => `<div class="list-item"><span class="rev">TOOL</span><div class="grow"><div class="t">${esc(name)}</div><div class="d">${esc(desc)}</div></div>
+      ${pt(t('MCP 开放接口注册表'), t('工具按权限分级；写操作必须进入报价或人工确认流程'))}
+      <div class="list">${mcpTools.map(([name, desc]) => html`<div class="list-item"><span class="rev">TOOL</span><div class="grow"><div class="t">${esc(name)}</div><div class="d">${esc(desc)}</div></div>
         <button class="btn btn-quiet btn-sm" data-action="wf-mcp-tool" data-value="${esc(name)}">试调用（只读）</button></div>`).join('')}</div>
     </div>`;
   }

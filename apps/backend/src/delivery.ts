@@ -3,6 +3,7 @@ import type { Identity } from './accounts.js';
 import type { Database, Queries } from './db.js';
 import { exportDimensions, type Tracks } from './timeline.js';
 import { auditWriting, WritingError } from './writing.js';
+import { uiText, type UiLocale } from './ui-locale.js';
 
 export type DeliveryCheck = { key: string; title: string; detail: string; state: '通过' | '越界' | '缺失' };
 export type DeliveryResult = {
@@ -18,7 +19,8 @@ const scope = (actor: Identity, project: string) => [actor.workspace_id, project
 
 /** 增量 4：导出前只读检查画面缺失、旧素材引用、时长、音频与字幕越界。 */
 export async function deliveryChecks(db: Queries, actor: Identity, project: string,
-  episode: string, timelineId?: string): Promise<DeliveryResult> {
+  episode: string, timelineId?: string, locale: UiLocale = 'zh-CN'): Promise<DeliveryResult> {
+  const text = (zh: string, en: string) => uiText(locale, zh, en);
   const keys = scope(actor, project);
   const { rows: [episodeRow] } = await db.query<{ current_timeline: string | null; adopted_board: string | null }>(
     'SELECT current_timeline, adopted_board FROM story_episodes WHERE workspace_id = $1 AND project_id = $2 AND id = $3',
@@ -52,32 +54,34 @@ export async function deliveryChecks(db: Queries, actor: Identity, project: stri
   const checks: DeliveryCheck[] = [
     {
       key: 'visual_missing', title: '画面缺失',
-      detail: `${tracks.video.length} 个画面片段 / ${expectedShots} 个已采用镜头`,
+      detail: text(`${tracks.video.length} 个画面片段 / ${expectedShots} 个已采用镜头`, `${tracks.video.length} visual clips / ${expectedShots} approved shots`),
       state: tracks.video.length === 0 || (expectedShots > 0 && tracks.video.length < expectedShots) || invalidVideo.length ? '缺失' : '通过',
     },
     {
       key: 'stale_refs', title: '旧素材引用',
-      detail: `${staleClips} 个片段引用非采用版本 · ${impacts.stale} 项待更新`,
+      detail: text(`${staleClips} 个片段引用非采用版本 · ${impacts.stale} 项待更新`, `${staleClips} clips reference unapproved versions · ${impacts.stale} items need updates`),
       state: staleClips || impacts.stale ? '越界' : '通过',
     },
     {
       key: 'duration', title: '时长与片段',
-      detail: `总时长 ${duration.toFixed(2)}s · ${invalidVideo.length} 个无效片段`,
+      detail: text(`总时长 ${duration.toFixed(2)}s · ${invalidVideo.length} 个无效片段`, `Duration ${duration.toFixed(2)}s · ${invalidVideo.length} invalid clips`),
       state: duration <= 0 || duration > 3600 || invalidVideo.length ? '缺失' : '通过',
     },
     {
       key: 'audio_bounds', title: '音频轨道边界',
-      detail: `${tracks.audio.length} 条音轨 · ${audioOver.length} 条越界`,
+      detail: text(`${tracks.audio.length} 条音轨 · ${audioOver.length} 条越界`, `${tracks.audio.length} audio clips · ${audioOver.length} out of bounds`),
       state: audioOver.length ? '越界' : '通过',
     },
     {
       key: 'caption_bounds', title: '字幕时间点',
-      detail: `${tracks.subtitles.length} 条字幕 · ${captionOver.length} 条越界`,
+      detail: text(`${tracks.subtitles.length} 条字幕 · ${captionOver.length} 条越界`, `${tracks.subtitles.length} subtitles · ${captionOver.length} out of bounds`),
       state: captionOver.length ? '越界' : '通过',
     },
     {
       key: 'input_snapshot', title: '输入版本固定',
-      detail: timeline ? `时间线 ${timeline.id} · 片段绑定具体资产版本` : '尚无时间线',
+      detail: timeline
+        ? text(`时间线 ${timeline.id} · 片段绑定具体资产版本`, `Timeline ${timeline.id} · Clips use pinned asset versions`)
+        : text('尚无时间线', 'No timeline yet'),
       state: timeline ? '通过' : '缺失',
     },
   ];

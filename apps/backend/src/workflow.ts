@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { Identity } from './accounts.js';
 import type { Database, Queries } from './db.js';
 import { auditWriting, WritingError } from './writing.js';
+import { uiText, type UiLocale } from './ui-locale.js';
 
 export type CheckState = '已具备' | '建议补充' | '缺失';
 export type Check = { key: string; title: string; detail: string; state: CheckState };
@@ -21,7 +22,8 @@ export class BaselineConflict extends WritingError {
 const scope = (actor: Identity, project: string) => [actor.workspace_id, project];
 
 /** 增量 1：生产准备度只读检查。不写库、不创建任务、不扣费。 */
-export async function readinessChecks(db: Queries, actor: Identity, project: string): Promise<Readiness> {
+export async function readinessChecks(db: Queries, actor: Identity, project: string, locale: UiLocale = 'zh-CN'): Promise<Readiness> {
+  const text = (zh: string, en: string) => uiText(locale, zh, en);
   const keys = scope(actor, project);
   const { rows: [settings] } = await db.query<{ aspect_ratio: string; visual_style: string }>(
     'SELECT aspect_ratio, visual_style FROM story_projects WHERE workspace_id = $1 AND id = $2', keys);
@@ -51,32 +53,42 @@ export async function readinessChecks(db: Queries, actor: Identity, project: str
   const checks: Check[] = [
     {
       key: 'script_baseline', title: '剧本修订基线一致',
-      detail: scriptRevision ? `当前稿件 ${scriptRevision}${board ? ` · 分镜基于 ${board.script_revision}` : ''}` : '尚未采用剧本',
+      detail: scriptRevision
+        ? text(`当前稿件 ${scriptRevision}${board ? ` · 分镜基于 ${board.script_revision}` : ''}`,
+          `Current script ${scriptRevision}${board ? ` · Storyboard based on ${board.script_revision}` : ''}`)
+        : text('尚未采用剧本', 'No approved script yet'),
       state: !scriptRevision ? '缺失' : board && board.script_revision !== scriptRevision ? '建议补充' : '已具备',
     },
     {
       key: 'config_baseline', title: '制作配置基线绑定',
-      detail: board?.config_baseline ? `分镜绑定 ${board.config_baseline} · ${settings.aspect_ratio} / ${settings.visual_style}` : '已采用分镜尚未绑定配置基线',
+      detail: board?.config_baseline
+        ? text(`分镜绑定 ${board.config_baseline} · ${settings.aspect_ratio} / ${settings.visual_style}`,
+          `Storyboard baseline ${board.config_baseline} · ${settings.aspect_ratio} / ${settings.visual_style}`)
+        : text('已采用分镜尚未绑定配置基线', 'The approved storyboard has no production baseline'),
       state: board?.config_baseline ? '已具备' : board ? '建议补充' : '缺失',
     },
     {
       key: 'shot_inputs', title: '镜头输入版本固定',
-      detail: `${media.adopted} 个已采用画面 / ${adoptedShots} 个镜头，输入绑定具体资产版本`,
+      detail: text(`${media.adopted} 个已采用画面 / ${adoptedShots} 个镜头，输入绑定具体资产版本`,
+        `${media.adopted} approved visuals / ${adoptedShots} shots with pinned asset versions`),
       state: adoptedShots > 0 && media.adopted >= adoptedShots ? '已具备' : adoptedShots > 0 ? '建议补充' : '缺失',
     },
     {
       key: 'upstream_changes', title: '上游变更处理',
-      detail: `${media.pending} 项 needsUpdate，需逐项确认保留 / 替换 / 暂缓`,
+      detail: text(`${media.pending} 项 needsUpdate，需逐项确认保留 / 替换 / 暂缓`,
+        `${media.pending} items need review. Choose to keep, replace, or defer each item.`),
       state: media.pending ? '建议补充' : '已具备',
     },
     {
       key: 'take_adoption', title: '多 Take 唯一采用',
-      detail: `${media.candidates} 个待审候选 · 每镜每类型仅一个采用版本（主键约束）`,
+      detail: text(`${media.candidates} 个待审候选 · 每镜每类型仅一个采用版本（主键约束）`,
+        `${media.candidates} candidates await review. Each shot has one approved version per media type.`),
       state: media.candidates ? '建议补充' : '已具备',
     },
     {
       key: 'delivery_spec', title: '交付规格',
-      detail: `${settings.aspect_ratio} · 720×1280 MP4，符合投稿与母版要求`,
+      detail: text(`${settings.aspect_ratio} · 720×1280 MP4，符合投稿与母版要求`,
+        `${settings.aspect_ratio} · 720×1280 MP4 for submission and master delivery`),
       state: '已具备',
     },
   ];

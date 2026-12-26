@@ -83,7 +83,7 @@ test('signs in, creates an audited project, and protects it from another workspa
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
     await page.screenshot({ path: testInfo.outputPath('workbench-home.png'), fullPage: true });
     await page.getByLabel('账号', { exact: true }).click();
-    await page.getByRole('button', { name: 'Log out' }).click();
+    await page.getByRole('button', { name: '退出登录' }).click();
     await page.getByLabel('邮箱').fill('neighbor@example.test');
     await page.getByLabel('密码').fill(password);
     await page.getByRole('button', { name: '登录' }).click();

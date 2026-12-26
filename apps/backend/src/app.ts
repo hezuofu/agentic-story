@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Model } from '@agentic-box/core';
 import express, { type ErrorRequestHandler, type Request, type Response } from 'express';
@@ -23,6 +25,9 @@ import { creationSettings } from './creation.js';
 import { WritingError } from './writing.js';
 import { workflowRoutes } from './workflow-routes.js';
 import { appShellRoutes } from './app-shell.js';
+import { rememberUiLocale, uiLocale } from './ui-locale.js';
+
+const i18nextScript = join(dirname(createRequire(import.meta.url).resolve('i18next/package.json')), 'i18next.min.js');
 
 function sessionToken(request: Request) {
   return request.get('cookie')?.match(/(?:^|;\s*)story_session=([A-Za-z0-9_-]{43})(?:;|$)/)?.[1];
@@ -31,7 +36,7 @@ function sessionToken(request: Request) {
 function problem(request: Request, response: Response, status: number, message: string) {
   return /^\/api\//i.test(request.path)
     ? response.status(status).json({ error: message, requestId: response.locals.requestId })
-    : response.type('html').status(status).send(problemView(message));
+    : response.type('html').status(status).send(problemView(status, message, uiLocale(request)));
 }
 
 function pageNumber(value: unknown) {
@@ -76,23 +81,36 @@ export function createApp(db: Database, origin: URL, textModel?: Model, mediaSto
   const bookForm = express.urlencoded({ limit: '2500kb', extended: false, parameterLimit: 270 });
   const bookJson = express.json({ limit: '1600kb' });
   const largeBody = /^\/(?:api\/)?(?:books(?:\/|$)|projects\/(?:compose|import-script|[^/]+\/(?:writing|production))\/?(?:\/|$))/i;
+  const canvasWrite = /^\/api\/projects\/[^/]+\/workflow\/canvas(?:es)?(?:\/|$)/i;
+  const canvasJson = express.json({ limit: '256kb' });
   app.use((request, response, next) => {
-    if (largeBody.test(request.path) || /^\/api\/projects\/[^/]+\/files\/?$/i.test(request.path)) return next();
+    if (!canvasWrite.test(request.path) || !['PUT', 'POST', 'PATCH'].includes(request.method)) return next();
+    return canvasJson(request, response, next);
+  });
+  app.use((request, response, next) => {
+    if (canvasWrite.test(request.path) || largeBody.test(request.path) || /^\/api\/projects\/[^/]+\/files\/?$/i.test(request.path)) return next();
     return smallForm(request, response, (error) => error ? next(error) : smallJson(request, response, next));
   });
-  app.get('/login', (_request, response) => response.send(loginView()));
+  app.get('/login', (request, response) => {
+    const locale = request.query.lang;
+    if (locale === 'en' || locale === 'zh-CN') {
+      rememberUiLocale(response, locale, cookie.secure);
+      return response.redirect(303, '/login');
+    }
+    return response.send(loginView(uiLocale(request)));
+  });
   app.post('/login', rateLimit({
     windowMs: 15 * 60 * 1000,
     limit: 10,
     skipSuccessfulRequests: true,
-    handler: (_request, response) => response.status(429).send(loginView('尝试过于频繁，请稍后再试')),
+    handler: (request, response) => response.status(429).send(loginView(uiLocale(request), 'rateLimit')),
   }), async (request, response) => {
     const { email, password } = request.body ?? {};
     if (typeof email !== 'string' || email.length > 254 || typeof password !== 'string' || password.length > 256 || !password) {
-      return response.status(400).send(loginView('请输入有效的邮箱和密码'));
+      return response.status(400).send(loginView(uiLocale(request), 'invalidInput'));
     }
     const token = await startSession(db, email, password);
-    if (!token) return response.status(401).send(loginView('邮箱或密码不正确'));
+    if (!token) return response.status(401).send(loginView(uiLocale(request), 'invalidCredentials'));
     await endSession(db, sessionToken(request));
     response.cookie('story_session', token, { ...cookie, maxAge: SESSION_MS }).redirect(303, '/');
   });
@@ -114,7 +132,7 @@ export function createApp(db: Database, origin: URL, textModel?: Model, mediaSto
     response.clearCookie('story_session', cookie).redirect(303, '/login');
   });
   app.use((request, response, next) => {
-    if (!largeBody.test(request.path)) return next();
+    if (canvasWrite.test(request.path) || !largeBody.test(request.path)) return next();
     return bookForm(request, response, (error) => error ? next(error) : bookJson(request, response, next));
   });
   app.get('/api/projects/:projectId/studio/tasks', async (request, response) => {
@@ -124,6 +142,7 @@ export function createApp(db: Database, origin: URL, textModel?: Model, mediaSto
     return response.json({ tasks: await recentTasks(db, workspace, projectId) });
   });
   app.use(publicStatic);
+  app.get('/vendor/i18next.js', (_request, response) => response.sendFile(i18nextScript));
   app.use('/static', express.static(fileURLToPath(new URL('dist/', frontend)), { dotfiles: 'deny', index: false }));
   app.use(appShellRoutes());
   app.use(bookRoutes(db));

@@ -1,4 +1,5 @@
 import { Router, type ErrorRequestHandler, type Response } from 'express';
+import { uiLocale } from './ui-locale.js';
 import type { Identity } from './accounts.js';
 import type { Database } from './db.js';
 import { getProject } from './projects.js';
@@ -10,6 +11,8 @@ import { DeliveryBlocked, deliveryChecks, exportHistory, submitExport } from './
 import { addBibleFact, agentPlans, approvePlan, bibleFacts, bindVoice, callMcpTool, confirmBibleFact,
   createAgentPlan, decideReview, entityLocks, localVoiceSync, mcpTools, promptVersions, remixTemplate,
   reviseBibleFact, savePromptVersion, skillReviews, submitSkill, templates, toggleLock, voiceSlots } from './creative.js';
+import { adoptCanvasNode, bindToCanvas, CanvasConflict, createCanvas, DEFAULT_CANVAS_ID, deleteCanvas, getCanvas, listCanvases,
+  renameCanvas, saveCanvas } from './canvas.js';
 
 const actor = (response: Response): Identity => response.locals.identity;
 const arrayOf = (value: unknown): unknown[] => Array.isArray(value) ? value : [];
@@ -45,8 +48,8 @@ export function workflowRoutes(db: Database, providerId?: string) {
   router.get(`${root}/context`, async (req, response) =>
     response.json(await workflowContext(db, actor(response), project(response),
       req.query.episode === undefined ? undefined : text(req.query.episode, 120))));
-  router.get(`${root}/readiness`, async (_request, response) =>
-    response.json(await readinessChecks(db, actor(response), project(response))));
+  router.get(`${root}/readiness`, async (request_, response) =>
+    response.json(await readinessChecks(db, actor(response), project(response), uiLocale(request_))));
   router.get(`${root}/continue`, async (_request, response) =>
     response.json(await continueStage(db, actor(response), project(response))));
 
@@ -121,7 +124,7 @@ export function workflowRoutes(db: Database, providerId?: string) {
   /* 增量 4：交付检查、失败项阻止导出、固定输入版本回读 */
   router.get(`${root}/delivery`, async (request_, response) => response.json(
     await deliveryChecks(db, actor(response), project(response), text(request_.query.episode, 120),
-      typeof request_.query.timeline === 'string' ? request_.query.timeline : undefined)));
+      typeof request_.query.timeline === 'string' ? request_.query.timeline : undefined, uiLocale(request_))));
   router.post(`${root}/delivery/export`, async (request_, response) => {
     const body = request_.body ?? {};
     response.status(201).json(await submitExport(db, actor(response), project(response), {
@@ -191,9 +194,56 @@ export function workflowRoutes(db: Database, providerId?: string) {
     response.json(await callMcpTool(db, actor(response), project(response),
       text(request_.body?.tool, 120), text(request_.body?.method, 120))));
 
+  /* 批次 C：无限画布 DAG 服务端持久化（多画布 + revision 乐观锁） */
+  router.get(`${root}/canvases`, async (_request, response) =>
+    response.json({ items: await listCanvases(db, actor(response), project(response)) }));
+  router.get(`${root}/canvas`, async (request_, response) => response.json(await getCanvas(db, actor(response),
+    project(response), typeof request_.query.id === 'string' ? request_.query.id : DEFAULT_CANVAS_ID)));
+  router.get(`${root}/canvas/:canvasId`, async (request_, response) => response.json(await getCanvas(db,
+    actor(response), project(response), request_.params.canvasId)));
+  router.post(`${root}/canvases`, async (request_, response) => response.status(201).json(
+    await createCanvas(db, actor(response), project(response),
+      typeof request_.body?.name === 'string' ? request_.body.name : '', request(response))));
+  router.put(`${root}/canvas/:canvasId`, async (request_, response) => {
+    const body = request_.body ?? {};
+    response.json(await saveCanvas(db, actor(response), project(response), {
+      id: request_.params.canvasId,
+      expectedRevision: Number(body.expectedRevision),
+      nodes: body.nodes,
+      edges: body.edges,
+    }, request(response)));
+  });
+  router.patch(`${root}/canvas/:canvasId`, async (request_, response) => response.json(
+    await renameCanvas(db, actor(response), project(response), request_.params.canvasId,
+      typeof request_.body?.name === 'string' ? request_.body.name : '', request(response))));
+  router.delete(`${root}/canvas/:canvasId`, async (request_, response) => response.json(
+    await deleteCanvas(db, actor(response), project(response), request_.params.canvasId, request(response))));
+
+  /* F13-09 双轨双向回流：结构化实体发送到画布（绑定引用）/ 画布结果采纳回项目（绑定到实体或镜头） */
+  router.post(`${root}/canvas/:canvasId/bind`, async (request_, response) => {
+    const body = request_.body ?? {};
+    response.json(await bindToCanvas(db, actor(response), project(response), {
+      canvasId: request_.params.canvasId,
+      expectedRevision: Number(body.expectedRevision),
+      source: text(body.source, 200),
+      title: typeof body.title === 'string' ? body.title : '',
+      x: body.x, y: body.y,
+    }, request(response)));
+  });
+  router.post(`${root}/canvas/:canvasId/adopt`, async (request_, response) => {
+    const body = request_.body ?? {};
+    response.json(await adoptCanvasNode(db, actor(response), project(response), {
+      canvasId: request_.params.canvasId,
+      expectedRevision: Number(body.expectedRevision),
+      node: text(body.node, 80),
+      target: text(body.target, 200),
+    }, request(response)));
+  });
+
   const errors: ErrorRequestHandler = (error, _request, response, next) => {
     if (error instanceof BaselineConflict) return response.status(409).json({ error: error.message, changes: error.changes });
     if (error instanceof DeliveryBlocked) return response.status(409).json({ error: error.message, blockers: error.blockers });
+    if (error instanceof CanvasConflict) return response.status(409).json({ error: error.message, revision: error.revision });
     return next(error);
   };
   router.use(errors);

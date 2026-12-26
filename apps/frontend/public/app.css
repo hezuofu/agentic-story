@@ -165,6 +165,8 @@ details.chapter>div{margin:0 16px 16px}
 .login-panel .sub{color:var(--text-muted);font-size:13px;margin-bottom:26px}
 .form-alert{padding:10px 12px;border-radius:10px;background:var(--danger-soft);color:var(--danger);font-size:12px;margin-bottom:12px}
 .login-panel .btn{width:100%;height:42px;margin-top:8px}
+.login-panel .login-language{width:auto;height:32px;margin-top:0}
+.language-select{width:126px;max-width:100%;height:34px;padding:0 8px;border:1px solid var(--border-strong);border-radius:8px;background:var(--bg-elevated);color:var(--text-primary);font:inherit}
 
 /* ============ Home / AI Script Creator ============ */
 .hero{padding-top:44px;text-align:center}
@@ -1041,8 +1043,20 @@ a.creator-cover{display:block}
 .cv-node-text{padding:11px 12px;font-size:10.5px;line-height:18px;color:var(--text-secondary);white-space:pre-line;min-height:112px}
 .cv-dur{position:absolute;right:8px;bottom:8px;padding:2px 6px;border-radius:5px;background:rgba(0,0,0,.62);color:#fff;font-size:10px}
 .cv-node-status{position:absolute;left:8px;top:8px;padding:2px 7px;border-radius:5px;background:var(--accent);color:#05130f;font-size:10px;font-weight:600}
+.cv-node-text .cv-node-status{position:static;display:inline-block;margin-top:6px}
+.cv-node-status[data-adopted="1"]{background:var(--success)}
+.cv-proj-elements-head{margin-top:12px}
 .cv-play{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:rgba(0,0,0,.48);color:#fff;font-size:12px;border:1px solid rgba(255,255,255,.4)}
 .cv-hint{position:absolute;left:50%;bottom:-26px;transform:translateX(-50%);white-space:nowrap;font-size:11px;color:var(--text-muted)}
+.cv-tabs{position:absolute;left:12px;top:10px;z-index:7;display:flex;align-items:center;gap:4px;max-width:calc(100% - 24px);padding:4px 6px;border-radius:10px;border:1px solid var(--border-subtle);background:var(--bg-elevated);box-shadow:var(--shadow-float)}
+.cv-tab,.cv-tab-add,.cv-tab-act{height:24px;padding:0 8px;border-radius:6px;border:1px solid transparent;background:transparent;color:var(--text-secondary);font-size:10.5px;white-space:nowrap;cursor:pointer}
+.cv-tab{max-width:150px;overflow:hidden;text-overflow:ellipsis}
+.cv-tab.active{background:var(--bg-subtle);border-color:var(--border-strong);color:var(--text-primary)}
+.cv-tab-add,.cv-tab-act{width:24px;padding:0;text-align:center;font-size:12px;flex:none}
+.cv-tab:hover,.cv-tab-add:hover,.cv-tab-act:hover{color:var(--accent)}
+.cv-save-state{margin-left:4px;padding-left:8px;border-left:1px solid var(--border-subtle);font-size:10px;color:var(--text-muted);white-space:nowrap}
+.cv-save-state[data-state="conflict"],.cv-save-state[data-state="error"]{color:var(--warning)}
+.cv-save-state[data-state="saving"]{color:var(--accent)}
 .cv-agent-bar{position:absolute;bottom:68px;left:50%;transform:translateX(-50%);width:min(600px,calc(100% - 300px));height:42px;display:flex;align-items:center;gap:9px;padding:0 8px 0 14px;border-radius:999px;border:1px solid var(--border-strong);background:var(--bg-elevated);box-shadow:var(--shadow-float);z-index:6}
 .cv-agent-spark{color:var(--accent);font-size:14px}
 .cv-agent-bar input{flex:1;min-width:0;background:transparent;border:none;outline:none;color:var(--text-primary);font-size:12px}
@@ -1119,6 +1133,9 @@ a.creator-cover{display:block}
   .cv-world{margin:0}
   .cv-publish-grid{grid-template-columns:1fr}
   .canvas-tool-left{left:10px}
+  .canvas-top-right{right:8px;top:6px;gap:4px}
+  .canvas-top-right .btn{padding:4px 7px;font-size:10px}
+  .cv-tabs{top:44px;left:8px;max-width:calc(100% - 16px);overflow-x:auto;padding:3px 4px}
 }
 
 /* ======== 批次 B / C：创作效率与 Agent 生态 ======== */

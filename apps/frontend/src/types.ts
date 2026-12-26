@@ -84,6 +84,8 @@ export interface Shot {
   entities: string[];
   takes: Record<TakeKind, Take[]>;
   needsUpdate?: boolean;
+  /** F13-09：镜头所属分镜修订 ID，用于画布绑定引用 shot:<board>:<index> */
+  board?: string;
 }
 
 export interface TaskItem {
@@ -183,6 +185,10 @@ export interface BoardNode {
   dur?: string;
   status?: string;
   model?: string;
+  /** F13-09 双轨回流：结构化来源引用（entity:<id> | shot:<board>:<index>） */
+  bind?: string;
+  /** F13-09 双轨回流：画布结果采纳回项目的目标引用 */
+  adopt?: string;
 }
 
 export type BoardEdge = [string, string];

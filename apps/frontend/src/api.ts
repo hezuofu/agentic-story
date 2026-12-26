@@ -3,6 +3,7 @@
  * `?api=0` 或 file: 协议切回离线 mock。写操作由服务端判定 409 / 402 与幂等。
  */
 import { M, S } from './store.js';
+import { locale, requestError, t } from './i18n.js';
 import type { ApiResult, Project } from './types.js';
 
 export interface ApiLogEntry {
@@ -38,6 +39,7 @@ export class ApiClient {
   enabled: boolean;
   connected = false;
   connecting = false;
+  private connectPromise?: Promise<boolean>;
   error = '';
   projectId: string;
   episode: string;
@@ -89,19 +91,23 @@ export class ApiClient {
       status = 0;
       data = { error: error instanceof Error ? error.message : '网络错误' };
     }
-    this.log.unshift({ method, path, status, ok: status >= 200 && status < 300, at: new Date().toLocaleTimeString('zh-CN') });
+    this.log.unshift({ method, path, status, ok: status >= 200 && status < 300, at: new Date().toLocaleTimeString(locale) });
     if (this.log.length > 24) this.log.length = 24;
     return { ok: status >= 200 && status < 300, status, data };
   }
 
   message(result: ApiResult, fallback = '操作失败'): string {
     const d = result.data || {};
-    if (result.status === 401) return '未登录或会话已失效，请先访问 /login';
-    if (result.status === 402) return d.error || '余额不足，未创建任务、未扣费';
-    if (result.status === 409 && Array.isArray(d.blockers) && d.blockers.length) return `交付检查阻止：${d.blockers.join('；')}`;
-    if (result.status === 409 && Array.isArray(d.changes) && d.changes.length) return `基线冲突：${d.changes.join('；')}`;
-    if (result.status === 0) return `无法连接同源后端：${d.error || '网络错误'}`;
-    return d.error || `${fallback}（HTTP ${result.status}）`;
+    if (result.status === 401) return t('未登录或会话已失效，请先访问 /login');
+    if (result.status === 402) return requestError(d.error || '余额不足，未创建任务、未扣费', 402);
+    if (result.status === 409 && Array.isArray(d.blockers) && d.blockers.length) {
+      return locale === 'en' ? t('交付检查未通过') : `交付检查阻止：${d.blockers.join('；')}`;
+    }
+    if (result.status === 409 && Array.isArray(d.changes) && d.changes.length) {
+      return locale === 'en' ? t('基线冲突，请刷新重试') : `基线冲突：${d.changes.join('；')}`;
+    }
+    if (result.status === 0) return locale === 'en' ? requestError(d.error || '网络错误', 0) : `无法连接同源后端：${d.error || '网络错误'}`;
+    return d.error ? requestError(d.error, result.status) : `${requestError(fallback, result.status)} (HTTP ${result.status})`;
   }
 
   /** 只读端点汇总；任一失败只影响对应面板，不阻断其他数据 */
@@ -130,6 +136,7 @@ export class ApiClient {
       ['locks', 'GET', root('locks')],
       ['agent', 'GET', root('agent')],
       ['mcp', 'GET', root('mcp')],
+      ['canvases', 'GET', root('canvases')],
       ['delivery', 'GET', root(`delivery?episode=${encodeURIComponent(c.episode)}`)],
       ['conflict', 'GET', root(`conflict?episode=${encodeURIComponent(c.episode)}&board=${encodeURIComponent(c.board)}`)],
       ['history', 'GET', root('history')],
@@ -152,10 +159,11 @@ export class ApiClient {
   }
 
   async connect(): Promise<boolean> {
-    if (!this.enabled || this.connecting) return this.connected;
+    if (!this.enabled) return false;
+    if (this.connecting) return this.connectPromise ?? this.connected;
     this.connecting = true;
     this.error = '';
-    try {
+    const work = (async () => {
       if (location.protocol === 'file:') {
         this.error = '真实 API 需从服务端同源打开 /';
         return false;
@@ -178,7 +186,13 @@ export class ApiClient {
       this.connected = !this.error;
       this.apply();
       return this.connected;
-    } finally { this.connecting = false; }
+    })();
+    this.connectPromise = work;
+    try { return await work; } finally { this.connecting = false; this.connectPromise = undefined; }
+  }
+
+  async ensureConnected(): Promise<boolean> {
+    return this.connectPromise ?? this.connect();
   }
 
   /** 新建项目（带剧本时走导入接口）并切换到新项目快照 */
@@ -287,6 +301,7 @@ export class ApiClient {
             seconds: Number(shot.seconds) || 5, framing: scene.title || '分镜',
             description: shot.description || '', prompt: shot.description || '',
             entities: [], takes,
+            board: board.id || '',
           };
         });
       }
@@ -340,6 +355,7 @@ export class ApiClient {
       locks: (s.locks && s.locks.items) || [],
       agent: (s.agent && s.agent.items) || [],
       mcp: (s.mcp && s.mcp.items) || [],
+      canvases: (s.canvases && s.canvases.items) || [],
       conflict: s.conflict || null,
       context: s.context || null,
       next: s.continue || null,
@@ -459,6 +475,68 @@ export class ApiClient {
     return this.call('POST', this.endpoint(`agent/${encodeURIComponent(id)}/approval`), { decision });
   }
   async callMcp(tool: string, method: string): Promise<ApiResult> { return this.call('POST', this.endpoint('mcp/call'), { tool, method }); }
+
+  /* ============ 批次 C：无限画布 DAG 持久化 ============ */
+  async loadCanvas(id = 'main'): Promise<ApiResult> {
+    const result = await this.call('GET', this.endpoint(`canvas/${encodeURIComponent(id)}`));
+    if (result.ok) this.snapshot.canvas = result.data;
+    return result;
+  }
+
+  async saveCanvas(id: string, expectedRevision: number, nodes: unknown[], edges: unknown[]): Promise<ApiResult> {
+    const result = await this.call('PUT', this.endpoint(`canvas/${encodeURIComponent(id)}`), { expectedRevision, nodes, edges });
+    if (result.ok) {
+      this.snapshot.canvas = result.data;
+      await this.refreshCanvases();
+    }
+    return result;
+  }
+
+  async refreshCanvases(): Promise<ApiResult> {
+    const result = await this.call('GET', this.endpoint('canvases'));
+    if (result.ok) {
+      this.snapshot.canvases = result.data;
+      this.apply();
+    }
+    return result;
+  }
+
+  async createCanvas(name: string): Promise<ApiResult> {
+    return this.call('POST', this.endpoint('canvases'), { name });
+  }
+
+  async renameCanvas(id: string, name: string): Promise<ApiResult> {
+    return this.call('PATCH', this.endpoint(`canvas/${encodeURIComponent(id)}`), { name });
+  }
+
+  async deleteCanvas(id: string): Promise<ApiResult> {
+    return this.call('DELETE', this.endpoint(`canvas/${encodeURIComponent(id)}`));
+  }
+
+  /** F13-09 结构化 → 画布：把项目实体或镜头发送到画布，建立绑定引用节点 */
+  async bindToCanvas(canvasId: string, expectedRevision: number, source: string,
+    opts: { title?: string; x?: number; y?: number } = {}): Promise<ApiResult> {
+    const result = await this.call('POST', this.endpoint(`canvas/${encodeURIComponent(canvasId)}/bind`), {
+      expectedRevision, source, title: opts.title || '', x: opts.x ?? 60, y: opts.y ?? 60,
+    });
+    if (result.ok) {
+      this.snapshot.canvas = result.data;
+      await this.refreshCanvases();
+    }
+    return result;
+  }
+
+  /** F13-09 画布 → 结构化：画布结果采纳回项目，绑定到实体或镜头（未采纳节点保持探索中） */
+  async adoptCanvasNode(canvasId: string, expectedRevision: number, node: string, target: string): Promise<ApiResult> {
+    const result = await this.call('POST', this.endpoint(`canvas/${encodeURIComponent(canvasId)}/adopt`), {
+      expectedRevision, node, target,
+    });
+    if (result.ok) {
+      this.snapshot.canvas = result.data;
+      await this.refreshCanvases();
+    }
+    return result;
+  }
 }
 
 export const API = new ApiClient();
