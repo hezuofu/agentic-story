@@ -99,7 +99,16 @@ describe('画布 DAG 服务端持久化', () => {
     await saveCanvas(db, actor, project, { id: second.id, expectedRevision: 0, nodes: [nodes[1]], edges: [] }, req);
     expect((await getCanvas(db, actor, project, second.id))?.nodes).toHaveLength(1);
     expect((await renameCanvas(db, actor, project, second.id, '角色探索', req)).name).toBe('角色探索');
+    /* 公开状态独立更新：只传 isPublic 不改名称 */
+    const toggled = await renameCanvas(db, actor, project, second.id, '', req, true);
+    expect(toggled.is_public).toBe(true);
+    expect(toggled.name).toBe('角色探索');
+    expect((await listCanvases(db, actor, project)).find((c) => c.id === second.id)?.is_public).toBe(true);
     await expect(deleteCanvas(db, actor, project, 'main', req)).resolves.toEqual({ deleted: 'main' });
+    await expect(getCanvas(db, actor, project, 'main')).resolves.toBeNull();
+    const { rows: [archive] } = await db.query(`SELECT count(*)::int AS revisions FROM story_canvas_revisions
+      WHERE workspace_id = $1 AND project_id = $2 AND canvas_id = 'main'`, [actor.workspace_id, project]);
+    expect(archive.revisions).toBeGreaterThan(0);
     await expect(deleteCanvas(db, actor, project, second.id, req)).rejects.toMatchObject({ status: 400 });
   });
 });
@@ -142,6 +151,10 @@ describe('画布 HTTP 端点', () => {
     expect(created.status).toBe(201);
     const id = (await created.json()).id as string;
     expect((await send(`${root()}/canvas/${id}`, 'PATCH', { name: 'HTTP 重命名' })).status).toBe(200);
+    const visibility = await send(`${root()}/canvas/${id}`, 'PATCH', { isPublic: true });
+    expect(visibility.status).toBe(200);
+    expect((await visibility.json()).is_public).toBe(true);
+    expect((await send(`${root()}/canvas/${id}`, 'PATCH', {})).status).toBe(400);
     expect((await send(`${root()}/canvases`)).status).toBe(200);
     expect((await send(`${root()}/canvas/${before}`, 'DELETE')).status).toBe(200);
     expect((await send(`${root()}/canvas/${id}`, 'DELETE')).status).toBe(400);

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { provisionAccount, sessionIdentity, startSession, type Identity } from '../backend/src/accounts.js';
 import { embeddedDatabase, migrate, type Database } from '../backend/src/db.js';
+import { createModelProfile, updateModelProfile } from '../backend/src/model-registry.js';
 import { createProject } from '../backend/src/projects.js';
 import { decideDraft, saveDraft } from '../backend/src/writing.js';
 import { adoptBoard, createBoard, createEntity, createEpisode } from '../backend/src/production.js';
@@ -45,6 +46,7 @@ const resetBalance = (value: number) => db.query('UPDATE story_workspaces SET cr
 beforeAll(async () => {
   db = await embeddedDatabase('memory://');
   await migrate(db);
+  await createModelProfile(db, { key: 'test-image', displayName: '测试图像模型', modality: 'image', providerModelId: 'test-image-1', isDefault: true }).catch(() => undefined); /* 注册表登记测试图像模型 */
   await provisionAccount(db, 'workflow@example.test', 'test-fixture-password');
   const token = await startSession(db, 'workflow@example.test', 'test-fixture-password');
   actor = (await sessionIdentity(db, token!))!;
@@ -167,6 +169,60 @@ describe('增量 2：双修订基线与更新中心', () => {
 });
 
 describe('增量 3：生成确认与候选管理', () => {
+  it('生成入口显式选择的模型优先于注册表默认', async () => {
+    const f = await fixture();
+    /* 登记一个非默认图像模型，供生成入口选择 */
+    const chosen = await createModelProfile(db, {
+      key: `chosen-image-${randomUUID().slice(0, 8)}`, displayName: '入口选择图像模型',
+      modality: 'image', providerModelId: 'chosen-image-1',
+    });
+    const preview = await quotePreview(db, actor, f.project,
+      { episode: f.episode, board: f.board, shots: [0], kinds: ['image'], model: chosen.id, unitCredits: 16 });
+    expect(preview.model).toBe('chosen-image-1');
+    /* 未选择时使用注册表默认。 */
+    const fallback = await quotePreview(db, actor, f.project,
+      { episode: f.episode, board: f.board, shots: [0], kinds: ['image'], unitCredits: 16 });
+    expect(fallback.model).toBe('test-image-1');
+  });
+
+  it('freezes one model version per modality and does not trust a client price', async () => {
+    const f = await fixture();
+    const image = await createModelProfile(db, { key: 'freeze-image', displayName: 'Freeze image', modality: 'image', providerModelId: 'freeze-i1' });
+    const video = await createModelProfile(db, { key: 'freeze-video', displayName: 'Freeze video', modality: 'video', providerModelId: 'freeze-v1' });
+    const input = { episode: f.episode, board: f.board, shots: [0], kinds: ['image', 'video'] as const };
+    const quote = await createQuote(db, actor, f.project, { ...input, kinds: [...input.kinds],
+      models: { image: image.id, video: video.id }, unitCredits: 1, priceKnown: false }, req);
+    expect(quote).toMatchObject({ totalCredits: 32, priceKnown: true });
+    await updateModelProfile(db, video.id, { providerModelId: 'freeze-v2' });
+    await confirmQuote(db, actor, f.project, quote.id, 'idem-frozen', req);
+    const { rows } = await db.query(`SELECT kind, model_id, model_version, model FROM story_generation_jobs
+      WHERE workspace_id = $1 AND project_id = $2 ORDER BY kind`, [actor.workspace_id, f.project]);
+    expect(rows).toEqual([
+      { kind: 'image', model_id: image.id, model_version: 1, model: 'freeze-i1' },
+      { kind: 'video', model_id: video.id, model_version: 1, model: 'freeze-v1' },
+    ]);
+    const next = await createQuote(db, actor, f.project, { ...input, kinds: ['image'], model: image.id }, req);
+    await expect(confirmQuote(db, actor, f.project, next.id, 'idem-frozen', req)).rejects.toMatchObject({ status: 409 });
+    const { rows: [ledger] } = await db.query('SELECT SUM(delta)::int AS total FROM story_credit_ledger WHERE workspace_id = $1', [actor.workspace_id]);
+    expect(ledger.total).toBe(await balance());
+  });
+
+  it('拒绝未知、停用与模态不匹配的显式模型选择', async () => {
+    const f = await fixture();
+    await expect(quotePreview(db, actor, f.project,
+      { episode: f.episode, board: f.board, shots: [0], kinds: ['image'], model: randomUUID(), unitCredits: 16 }))
+      .rejects.toMatchObject({ status: 404 });
+    await expect(quotePreview(db, actor, f.project,
+      { episode: f.episode, board: f.board, shots: [0], kinds: ['image'], model: 'mdl-none', unitCredits: 16 }))
+      .rejects.toMatchObject({ status: 404 });
+    /* 图像模型用于视频生成 → 模态不匹配 */
+    const { rows: [imageProfile] } = await db.query<{ id: string }>(
+      "SELECT id FROM story_model_profiles WHERE modality = 'image' AND status = 'enabled' LIMIT 1");
+    await expect(quotePreview(db, actor, f.project,
+      { episode: f.episode, board: f.board, shots: [0], kinds: ['video'], model: imageProfile.id, unitCredits: 16 }))
+      .rejects.toMatchObject({ status: 400 });
+  });
+
   it('确认前无任务，确认后原子扣费并创建批次，重复确认返回原批次', async () => {
     const f = await fixture();
     await resetBalance(2480);

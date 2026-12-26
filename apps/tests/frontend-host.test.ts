@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { provisionAccount, sessionIdentity, startSession, type Identity } from '../backend/src/accounts.js';
 import { createApp } from '../backend/src/app.js';
 import { embeddedDatabase, migrate, type Database } from '../backend/src/db.js';
+import { createModelProfile } from '../backend/src/model-registry.js';
 import { createProject } from '../backend/src/projects.js';
 import { adoptBoard, createBoard, createEpisode } from '../backend/src/production.js';
 import { decideDraft, saveDraft } from '../backend/src/writing.js';
@@ -35,6 +36,7 @@ const root = () => `/api/projects/${project}/workflow`;
 beforeAll(async () => {
   db = await embeddedDatabase('memory://');
   await migrate(db);
+  await createModelProfile(db, { key: 'test-image', displayName: '测试图像模型', modality: 'image', providerModelId: 'test-image-1', isDefault: true }).catch(() => undefined); /* 注册表登记测试图像模型 */
   await provisionAccount(db, 'prototype@example.test', 'test-fixture-password');
   const token = await startSession(db, 'prototype@example.test', 'test-fixture-password');
   actor = (await sessionIdentity(db, token!))!;
@@ -168,7 +170,7 @@ describe('正式 TS 前端宿主与真实 API 接入', () => {
   });
 
   it('报价确认走真实扣费与幂等批次，重复确认不重复扣费', async () => {
-    const body = { episode, board, shots: [0], kinds: ['image'], model: 'agnes-video-2.5-flash', unitCredits: 16 };
+    const body = { episode, board, shots: [0], kinds: ['image'], unitCredits: 16 };
     const preview = await post(`${root()}/quotes/preview`, body, { Cookie: cookie });
     expect(preview.status).toBe(200);
     expect((await preview.json()).totalCredits).toBe(16);

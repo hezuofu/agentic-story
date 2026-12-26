@@ -79,3 +79,18 @@ export async function selectWorkspace(pool: Database, token: string, workspace: 
     AND EXISTS (SELECT 1 FROM story_workspace_members m WHERE m.workspace_id = $2 AND m.user_id = s.user_id AND m.active)`, [digestToken(token), workspace]);
   return Boolean(result.rowCount);
 }
+
+/** 修改账号邮箱：先校验当前密码，再更新 story_users.email；不改动会话与工作区归属。 */
+export async function changeEmail(pool: Database, identity: Identity, currentPassword: string, newEmail: string): Promise<string> {
+  const email = emailAddress(newEmail);
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('Invalid email');
+  const { rows: [user] } = await pool.query('SELECT id, password_hash FROM story_users WHERE id = $1', [identity.id]);
+  if (!user) throw new Error('Account is missing');
+  const [salt, hash] = (user.password_hash ?? dummyHash).split(':');
+  const key = await derive(currentPassword, Buffer.from(salt, 'hex'));
+  if (!timingSafeEqual(key, Buffer.from(hash, 'hex'))) throw new Error('Password does not match');
+  const duplicate = await pool.query('SELECT 1 FROM story_users WHERE email = $1 AND id <> $2', [email, identity.id]);
+  if (duplicate.rowCount) throw new Error('Email is already in use');
+  await pool.query('UPDATE story_users SET email = $2 WHERE id = $1', [identity.id, email]);
+  return email;
+}

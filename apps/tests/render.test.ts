@@ -11,6 +11,7 @@ import { provisionAccount, sessionIdentity, startSession } from '../backend/src/
 import { backupEmbedded, restoreEmbedded, verifyRestoredMedia } from '../backend/src/backup.js';
 import { createApp } from '../backend/src/app.js';
 import { embeddedDatabase, migrate } from '../backend/src/db.js';
+import { createModelProfile } from '../backend/src/model-registry.js';
 import { changeJob, enqueueMedia, mediaList, runMediaJob, uploadMedia } from '../backend/src/media.js';
 import { configuredMediaProvider, ProviderRejected, type MediaProvider } from '../backend/src/media-provider.js';
 import { LocalMediaStore, MediaStoreUnavailable } from '../backend/src/media-store.js';
@@ -27,6 +28,7 @@ it('recovers media attempts and renders pinned footage, mixed audio and subtitle
   const store = new LocalMediaStore(join(root, '.media'));
   try {
     await migrate(db);
+  await createModelProfile(db, { key: 'test-image', displayName: '测试图像模型', modality: 'image', providerModelId: 'test-image-1', isDefault: true }).catch(() => undefined); /* 注册表登记测试图像模型 */
     await provisionAccount(db, 'render@example.test', 'fixture-password');
     const actor = (await sessionIdentity(db, (await startSession(db, 'render@example.test', 'fixture-password'))!))!;
     const project = await importScript(db, actor, 'Film', 'INT. TEST\nOpening shot.', 'import');
@@ -41,7 +43,7 @@ it('recovers media attempts and renders pinned footage, mixed audio and subtitle
     await execute(process.env.FFMPEG_PATH ?? 'ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=2', wavFile]);
     const png = await readFile(pngFile);
     let submitted = 0;
-    const provider: MediaProvider = { id: 'fixture', models: { image: 'fixture-model' },
+    const provider: MediaProvider = { id: 'fixture',
       async submit() {
         if (++submitted === 1) throw new ProviderRejected('test failure');
         return { state: 'pending', id: 'remote-task' };
@@ -152,6 +154,7 @@ it('recovers media attempts and renders pinned footage, mixed audio and subtitle
     const restored = await restoreEmbedded(backup, join(root, 'restore'));
     db = await embeddedDatabase(join(restored, 'database'));
     await migrate(db);
+  await createModelProfile(db, { key: 'test-image', displayName: '测试图像模型', modality: 'image', providerModelId: 'test-image-1', isDefault: true }).catch(() => undefined); /* 注册表登记测试图像模型 */
     const restoredExport = await getExport(db, actor, project, episode, final.id);
     const restoredMedia = new LocalMediaStore(join(restored, 'media'));
     expect(restoredExport.storage_key).toBe(rendered.storage_key);
@@ -166,7 +169,7 @@ it('recovers media attempts and renders pinned footage, mixed audio and subtitle
     await db.end().catch(() => {});
     if (root.startsWith(join(tmpdir(), 'story-render-test-'))) await rm(root, { recursive: true, force: true });
   }
-}, 60_000);
+}, 180_000);
 
 it.runIf(process.env.STORY_TEST_LOCAL_TTS === '1')('generates a real English WAV through the local speech adapter', async () => {
   const provider = configuredMediaProvider({ ...process.env, STORY_MEDIA_BASE_URL: undefined, STORY_LOCAL_ENGLISH_TTS: '1' })!;

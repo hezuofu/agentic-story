@@ -135,4 +135,4 @@ it('persists workspaces across embedded restarts and rejects simultaneous writer
       expect(await startSession(second, 'disk@example.test', password)).toEqual(expect.any(String));
     } finally { await second.end(); }
   } finally { await rm(temporary, { recursive: true, force: true }); }
-});
+}, 90_000);

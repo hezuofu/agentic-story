@@ -2,12 +2,31 @@ import { randomUUID } from 'node:crypto';
 import type { Identity } from './accounts.js';
 import type { Database, Queries } from './db.js';
 import { maintainJobLease } from './job-lease.js';
-import { episodeBoards, requireAdoptedShot } from './production.js';
+import { resolveSelectedMediaModel } from './model-registry.js';
+import { episodeBoards, requireAdoptedShot, type Shot } from './production.js';
 import { ProviderRejected, type MediaProvider, type MediaResult } from './media-provider.js';
 import { LocalMediaStore, MediaStoreUnavailable, mediaType, type MediaKind } from './media-store.js';
 import { auditWriting, WritingError } from './writing.js';
 
 type Reference = { asset_id: string; asset_version: number; name: string };
+export async function generationInput(db: Queries, keys: string[], input: {
+  episode: string; board: string; shot: number; kind: MediaKind;
+}, shot: Shot, settings: { aspect_ratio: string; visual_style: string }) {
+  const references = input.kind === 'audio' ? [] : (await db.query<Reference>(`SELECT m.asset_id, m.asset_version, e.name
+    FROM story_entity_media m JOIN story_production_entities e ON (e.workspace_id,e.project_id,e.id) = (m.workspace_id,m.project_id,m.entity_id)
+    WHERE m.workspace_id = $1 AND m.project_id = $2 AND m.entity_id = ANY($3::text[]) AND m.adopted ORDER BY m.entity_id`,
+  [...keys, shot.entities ?? []])).rows;
+  if (input.kind === 'video') {
+    const { rows: [image] } = await db.query<Reference>(`SELECT asset_id, asset_version, '镜头参考图' AS name FROM story_shot_media
+      WHERE workspace_id = $1 AND project_id = $2 AND episode_id = $3 AND board_id = $4 AND shot_index = $5 AND kind = 'image'`,
+    [...keys, input.episode, input.board, input.shot]);
+    if (image) references.unshift(image);
+  }
+  const prompt = input.kind === 'audio' ? (shot.dialogue || shot.sound || shot.description) : [shot.prompt || shot.description,
+    `Visual style: ${settings.visual_style}. Aspect ratio: ${settings.aspect_ratio}.`, shot.framing, shot.angle, shot.movement,
+    shot.negativePrompt ? `Avoid: ${shot.negativePrompt}` : ''].filter(Boolean).join('\n');
+  return { prompt, references, aspect_ratio: settings.aspect_ratio, shot_seconds: shot.seconds ?? 5 };
+}
 type Job = { id: string; workspace_id: string; project_id: string; kind: MediaKind; provider: string; model: string; prompt: string;
   references_json: Reference[]; aspect_ratio: string | null; shot_seconds: number | null;
   episode_id: string; board_id: string; shot_index: number; status: string; remote_id: string | null; attempts: number; error: string | null };
@@ -112,8 +131,6 @@ export async function enqueueMediaBatch(db: Database, actor: Identity, project: 
 async function queueShot(client: Queries, actor: Identity, project: string, provider: MediaProvider, input: {
   episode: string; board: string; shot: number; kind: MediaKind; key: string;
 }, request: string) {
-    const model = provider.models[input.kind];
-  if (!model) throw new WritingError(503, '此媒体类型未配置生成模型');
     const keys = [actor.workspace_id, project];
     const { rows: [existing] } = await client.query<Job>('SELECT * FROM story_generation_jobs WHERE workspace_id = $1 AND request_key = $2', [actor.workspace_id, input.key]);
     if (existing) {
@@ -126,21 +143,12 @@ async function queueShot(client: Queries, actor: Identity, project: string, prov
     const shot = boards.find((board) => board.id === input.board)?.scenes.flatMap((scene) => scene.shots)[input.shot];
     if (episode.adopted_board !== input.board || !shot) throw new WritingError(409, '请从已采用的分镜选择镜头');
     const { rows: [settings] } = await client.query<{ visual_style: string; aspect_ratio: string }>('SELECT visual_style, aspect_ratio FROM story_projects WHERE workspace_id = $1 AND id = $2', keys);
-    const references = input.kind === 'audio' ? [] : (await client.query<Reference>(`SELECT m.asset_id, m.asset_version, e.name
-      FROM story_entity_media m JOIN story_production_entities e ON e.workspace_id = m.workspace_id AND e.project_id = m.project_id AND e.id = m.entity_id
-      WHERE m.workspace_id = $1 AND m.project_id = $2 AND m.entity_id = ANY($3::text[]) AND m.adopted ORDER BY m.entity_id`, [...keys, shot.entities])).rows;
-    if (input.kind === 'video') {
-      const { rows: [image] } = await client.query<Reference>(`SELECT asset_id, asset_version, '镜头参考图' AS name FROM story_shot_media
-        WHERE workspace_id = $1 AND project_id = $2 AND episode_id = $3 AND board_id = $4 AND shot_index = $5 AND kind = 'image'`, [...keys, input.episode, input.board, input.shot]);
-      if (image) references.unshift(image);
-    }
-    const prompt = input.kind === 'audio' ? (shot.dialogue || shot.sound || shot.description) : [shot.prompt || shot.description,
-      `Visual style: ${settings.visual_style}. Aspect ratio: ${settings.aspect_ratio}.`, ...[shot.framing, shot.angle, shot.movement].filter(Boolean),
-      shot.negativePrompt ? `Avoid: ${shot.negativePrompt}` : ''].filter(Boolean).join('\n');
+    const model = await resolveSelectedMediaModel(client, input.kind);
+    const snapshot = await generationInput(client, keys, input, shot, settings);
     const id = randomUUID();
-    await client.query(`INSERT INTO story_generation_jobs (workspace_id, project_id, id, episode_id, board_id, shot_index, kind, provider, model, prompt, request_key, references_json, aspect_ratio, shot_seconds)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14)`, [...keys, id, input.episode, input.board, input.shot, input.kind, provider.id, model, prompt, input.key,
-      JSON.stringify(references), settings.aspect_ratio, shot.seconds]);
+    await client.query(`INSERT INTO story_generation_jobs (workspace_id, project_id, id, episode_id, board_id, shot_index, kind, provider, model, prompt, request_key, references_json, aspect_ratio, shot_seconds, model_id, model_version)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14,$15,$16)`, [...keys, id, input.episode, input.board, input.shot, input.kind, provider.id, model.provider_model_id, snapshot.prompt, input.key,
+      JSON.stringify(snapshot.references), snapshot.aspect_ratio, snapshot.shot_seconds, model.id, model.version]);
     await auditWriting(client, actor, project, 'generation.queued', request);
     return { id, created: true };
 }

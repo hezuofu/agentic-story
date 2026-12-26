@@ -7,6 +7,7 @@ import { provisionAccount, sessionIdentity, startSession } from '../backend/src/
 import { embeddedDatabase, migrate } from '../backend/src/db.js';
 import { changeJob, enqueueMedia, findAsset, mediaList, runMediaJob } from '../backend/src/media.js';
 import { configuredMediaProvider } from '../backend/src/media-provider.js';
+import { createModelProfile } from '../backend/src/model-registry.js';
 import { LocalMediaStore } from '../backend/src/media-store.js';
 import { adoptBoard, createBoard, createEpisode } from '../backend/src/production.js';
 import { decideDraft, importScript, revisions } from '../backend/src/writing.js';
@@ -14,14 +15,16 @@ import { decideDraft, importScript, revisions } from '../backend/src/writing.js'
 it.runIf(process.env.STORY_TEST_LIVE_MEDIA === '1')('retries a rejected live image job and publishes validated media', async () => {
   const provider = configuredMediaProvider();
   const unauthenticated = configuredMediaProvider({ ...process.env, STORY_MEDIA_API_KEY: undefined });
-  if (!provider?.models.image || !unauthenticated || !process.env.STORY_MEDIA_API_KEY) {
-    throw new Error('Live media acceptance requires a configured image model and API key');
+  if (!provider || !unauthenticated || !process.env.STORY_IMAGE_MODEL || !process.env.STORY_MEDIA_API_KEY) {
+    throw new Error('Live media acceptance requires a configured media provider, image model and API key');
   }
   const dir = await mkdtemp(join(tmpdir(), 'story-live-media-'));
   const db = await embeddedDatabase('memory://');
   const store = new LocalMediaStore(dir);
   try {
     await migrate(db);
+    /* 模型登记进注册表并设为默认（表即真值） */
+    await createModelProfile(db, { key: 'live-image', displayName: 'Live image model', modality: 'image', providerModelId: process.env.STORY_IMAGE_MODEL, isDefault: true });
     const email = 'live-media@example.test';
     const password = 'test-fixture-password';
     await provisionAccount(db, email, password);

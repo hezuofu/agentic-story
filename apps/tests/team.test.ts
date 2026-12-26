@@ -6,6 +6,7 @@ import { expect, it } from 'vitest';
 import { provisionAccount, sessionIdentity, startSession } from '../backend/src/accounts.js';
 import { createApp } from '../backend/src/app.js';
 import { database, embeddedDatabase, migrate, type Database } from '../backend/src/db.js';
+import { createModelProfile } from '../backend/src/model-registry.js';
 import { enqueueMedia, runMediaJob } from '../backend/src/media.js';
 import type { MediaProvider } from '../backend/src/media-provider.js';
 import { LocalMediaStore } from '../backend/src/media-store.js';
@@ -22,6 +23,7 @@ it('isolates reviewers and editors and keeps approval notifications unique', asy
     await once(server, 'listening');
     origin.port = String((server.address() as AddressInfo).port);
     await migrate(db);
+  await createModelProfile(db, { key: 'test-image', displayName: '测试图像模型', modality: 'image', providerModelId: 'test-image-1', isDefault: true }).catch(() => undefined); /* 注册表登记测试图像模型 */
     const password = 'team-test-password';
     const workspace = await provisionAccount(db, 'owner@example.test', password);
     await provisionAccount(db, 'editor@example.test', password);
@@ -85,6 +87,7 @@ it.each(postgres ? ['embedded', 'postgres'] : ['embedded'])('%s serializes concu
     } else db = await embeddedDatabase('memory://');
     const connection = db;
     await migrate(connection);
+  await createModelProfile(db, { key: 'test-image', displayName: '测试图像模型', modality: 'image', providerModelId: 'test-image-1', isDefault: true }).catch(() => undefined); /* 注册表登记测试图像模型 */
     const password = 'test-fixture-password';
     await provisionAccount(connection, 'owner@example.test', password);
     await provisionAccount(connection, 'editor@example.test', password);
@@ -113,7 +116,7 @@ it.each(postgres ? ['embedded', 'postgres'] : ['embedded'])('%s serializes concu
 
     await connection.query('UPDATE story_workspaces SET media_daily_limit = 1 WHERE id = $1', [owner.workspace_id]);
     let submissions = 0;
-    const provider: MediaProvider = { id: 'team-fixture', models: { image: 'fixture' },
+    const provider: MediaProvider = { id: 'team-fixture',
       async submit() { submissions++; return { state: 'pending', id: 'remote-job' }; },
       async poll() { throw new Error('Not part of quota verification'); },
     };

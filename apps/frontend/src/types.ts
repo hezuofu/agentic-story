@@ -12,6 +12,7 @@ export interface Project {
   progress: number;
   featured: boolean;
   seed: string;
+  /** 项目级生成模型覆盖；null = 跟随系统配置（一次生成只请求一个模型，按类型区分） */
 }
 
 export interface ActiveProject extends Project {
@@ -106,6 +107,7 @@ export interface Skill {
   desc: string;
   tag: string;
   featured: boolean;
+  favorite?: boolean;
 }
 
 export interface Book {
@@ -130,6 +132,7 @@ export interface Chapter {
 export interface ExportItem {
   id: string;
   episode: number;
+  epId?: string;
   title: string;
   width: number;
   height: number;
@@ -159,6 +162,9 @@ export interface ShowWork {
   seed: string;
   h: number;
   span?: number;
+  synopsis?: string;
+  status?: string;
+  created_at?: string;
 }
 
 export interface PromptLibraryItem {
@@ -229,7 +235,11 @@ export interface AppState {
   globalAssetCategory: string;
   episodeId: string;
   skillCategory: string;
+  skillScope?: string;
   autoSync: boolean;
+  bulkMode?: boolean;
+  bulkSelection?: string[];
+  shuffleSeed?: number;
   creditStoreTab: string;
   homeMode: string;
   showTab: string;
@@ -241,6 +251,8 @@ export interface AppState {
   taskDrawerOpen: boolean;
   live: LiveState;
   quoteBatches?: Record<string, string>;
+  quoteScope?: string;
+  quoteCount?: number;
   savedDrafts?: SavedDraft[];
   localUpdates?: number[];
   promptBlocks?: string[];
@@ -264,6 +276,8 @@ export interface AppState {
   showMedia?: string;
   showHotCat?: string;
   playletTab?: string;
+  sdAssetCat?: string;
+  uploadedScript?: string;
   subTab?: string;
   upgradeCycle?: string;
   boardNodes?: BoardNode[];

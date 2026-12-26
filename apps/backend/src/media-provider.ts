@@ -10,7 +10,6 @@ export type MediaResult = { state: 'pending'; id: string } | { state: 'ready'; m
 export type MediaInput = { references: { name: string; mime: string; path: string }[]; aspectRatio?: string; seconds?: number };
 export interface MediaProvider {
   id: string;
-  models: Partial<Record<MediaKind, string>>;
   referenceKinds?: MediaKind[];
   submit(kind: MediaKind, model: string, prompt: string, key: string, input?: MediaInput): Promise<MediaResult>;
   poll(kind: MediaKind, id: string, model?: string): Promise<MediaResult>;
@@ -40,7 +39,6 @@ function httpMediaProvider(env: NodeJS.ProcessEnv): MediaProvider | undefined {
   const base = new URL(env.STORY_MEDIA_BASE_URL.endsWith('/') ? env.STORY_MEDIA_BASE_URL : `${env.STORY_MEDIA_BASE_URL}/`);
   if (base.protocol !== 'https:' && base.hostname !== 'localhost' && base.hostname !== '127.0.0.1') throw new Error('Media provider requires HTTPS');
   const resultHosts = new Set([base.hostname, ...(env.STORY_MEDIA_RESULT_HOSTS ?? '').split(',').map((host) => host.trim()).filter(Boolean)]);
-  const models = { image: env.STORY_IMAGE_MODEL, video: env.STORY_VIDEO_MODEL, audio: env.STORY_AUDIO_MODEL };
   const agnesVideo = env.STORY_VIDEO_PROTOCOL === 'agnes';
   const referenceKinds = (['image', 'video'] as const).filter((kind) => Boolean(kind === 'image' ? env.STORY_IMAGE_REFERENCE_FIELD : !agnesVideo && env.STORY_VIDEO_REFERENCE_FIELD));
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -78,7 +76,7 @@ function httpMediaProvider(env: NodeJS.ProcessEnv): MediaProvider | undefined {
     throw new Error('Media provider response did not contain a result or task ID');
   };
   return {
-    id: env.STORY_MEDIA_PROVIDER_ID ?? 'http', models, referenceKinds,
+    id: env.STORY_MEDIA_PROVIDER_ID ?? 'http', referenceKinds,
     async submit(kind, model, prompt, key, input) {
       const path = kind === 'image' ? 'images/generations' : kind === 'audio' ? 'audio/speech' : env.STORY_VIDEO_SUBMIT_PATH ?? 'videos';
       const body: Record<string, unknown> = kind === 'audio' ? { model, input: prompt, voice: env.STORY_AUDIO_VOICE ?? 'alloy' }
@@ -102,7 +100,7 @@ function httpMediaProvider(env: NodeJS.ProcessEnv): MediaProvider | undefined {
     },
     async poll(kind, id, model) {
       if (agnesVideo && kind === 'video') {
-        const params = new URLSearchParams({ video_id: id, model_name: model ?? models.video ?? '' });
+        const params = new URLSearchParams({ video_id: id, model_name: model ?? '' });
         return result(kind, await request(`/agnesapi?${params}`));
       }
       const template = env.STORY_MEDIA_POLL_PATH ?? 'videos/{id}';
@@ -122,10 +120,9 @@ function httpMediaProvider(env: NodeJS.ProcessEnv): MediaProvider | undefined {
 
 export function configuredMediaProvider(env = process.env): MediaProvider | undefined {
   const http = httpMediaProvider(env);
-  if (env.STORY_LOCAL_ENGLISH_TTS !== '1' || http?.models.audio) return http;
+  if (env.STORY_LOCAL_ENGLISH_TTS !== '1') return http;
   return {
     id: http?.id ?? 'local-speech',
-    models: { ...http?.models, audio: 'flite-en' },
     referenceKinds: http?.referenceKinds,
     async submit(kind, model, prompt, key, input) {
       if (kind !== 'audio' || model !== 'flite-en') {

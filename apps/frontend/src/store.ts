@@ -110,18 +110,18 @@ import type { AppState, MockData } from './types.js';
   ];
 
   const shots = [
-    { index: 0, title: '镜头 01', seconds: 5, framing: '近景', description: '林歌盯着屏幕上的红色「违约 300 年」提示，手指悬在确认键上。', prompt: '近景，冷白屏幕反光映在脸上，古风工位，紧张静默', entities: ['林歌', '心魔誓官方模板'], takes: { image: [{ id: 'i1', name: 'Seedance 2.5 · Take 1', model: 'Seedance 2.5', params: '9:16 · 3 refs', adopted: true }, { id: 'i2', name: 'Seedance 2.5 · Take 2', model: 'Seedance 2.5', params: '9:16 · warm rim', adopted: false }], video: [{ id: 'v1', name: 'Kling 2.1 · Take 1', model: 'Kling 2.1', params: '5s · 1080p', adopted: false }], audio: [] } },
-    { index: 1, title: '镜头 02', seconds: 6, framing: '中景', description: '敖光推过来一份盖章文件：「按官方模板，一个字都不能改。」', prompt: '中景，两人对坐，玉简与印章在桌面，冷色顶光', entities: ['敖光', '林歌', '天道印章'], takes: { image: [{ id: 'i3', name: 'Seedance 2.5 · Take 1', model: 'Seedance 2.5', params: '3 refs', adopted: true }], video: [], audio: [{ id: 'a1', name: '对白合成 · 敖光', model: 'Voice Clone', params: 'zh-CN · 沉稳', adopted: true }] } },
-    { index: 2, title: '镜头 03', seconds: 4, framing: '特写', description: '阿九低声：「可这份模板，上个月刚被改过。」', prompt: '特写，阿九侧脸压低声音，背景虚化的卷宗架', entities: ['阿九'], takes: { image: [{ id: 'i4', name: 'Seedance 2.5 · Take 1', model: 'Seedance 2.5', params: '2 refs', adopted: true }], video: [], audio: [] } },
-    { index: 3, title: '镜头 04', seconds: 5, framing: '全景', description: '叫号屏跳出「A-0072」，四周工位同时安静。', prompt: '全景，叫号屏红光扫过整排工位，众人停手', entities: ['天庭客服中心底层工位', '第 72 号工单'], takes: { image: [{ id: 'i5', name: 'Flux Pro · Take 1', model: 'Flux Pro', params: 'wide', adopted: true }, { id: 'i6', name: 'Flux Pro · Take 2', model: 'Flux Pro', params: 'wide · dim', adopted: false }], video: [], audio: [] } },
+    { index: 0, title: '镜头 01', seconds: 5, framing: '近景', description: '林歌盯着屏幕上的红色「违约 300 年」提示，手指悬在确认键上。', prompt: '近景，冷白屏幕反光映在脸上，古风工位，紧张静默', entities: ['林歌', '心魔誓官方模板'], takes: { image: [{ id: 'i1', name: '默认模型 · Take 1', model: '默认模型', params: '9:16 · 3 refs', adopted: true }, { id: 'i2', name: '默认模型 · Take 2', model: '默认模型', params: '9:16 · warm rim', adopted: false }], video: [{ id: 'v1', name: '默认模型 · Take 1', model: '默认模型', params: '5s · 1080p', adopted: false }], audio: [] } },
+    { index: 1, title: '镜头 02', seconds: 6, framing: '中景', description: '敖光推过来一份盖章文件：「按官方模板，一个字都不能改。」', prompt: '中景，两人对坐，玉简与印章在桌面，冷色顶光', entities: ['敖光', '林歌', '天道印章'], takes: { image: [{ id: 'i3', name: '默认模型 · Take 1', model: '默认模型', params: '3 refs', adopted: true }], video: [], audio: [{ id: 'a1', name: '对白合成 · 敖光', model: '默认音色', params: 'zh-CN · 沉稳', adopted: true }] } },
+    { index: 2, title: '镜头 03', seconds: 4, framing: '特写', description: '阿九低声：「可这份模板，上个月刚被改过。」', prompt: '特写，阿九侧脸压低声音，背景虚化的卷宗架', entities: ['阿九'], takes: { image: [{ id: 'i4', name: '默认模型 · Take 1', model: '默认模型', params: '2 refs', adopted: true }], video: [], audio: [] } },
+    { index: 3, title: '镜头 04', seconds: 5, framing: '全景', description: '叫号屏跳出「A-0072」，四周工位同时安静。', prompt: '全景，叫号屏红光扫过整排工位，众人停手', entities: ['天庭客服中心底层工位', '第 72 号工单'], takes: { image: [{ id: 'i5', name: '默认模型 · Take 1', model: '默认模型', params: 'wide', adopted: true }, { id: 'i6', name: '默认模型 · Take 2', model: '默认模型', params: 'wide · dim', adopted: false }], video: [], audio: [] } },
   ];
 
   const tasks = [
-    { id: 'job-9f2a', label: '视频生成', episode: 1, shot: 1, status: 'running', percent: 64, time: '2 分钟前', model: 'Kling 2.1' },
-    { id: 'job-8c11', label: '图片生成', episode: 1, shot: 4, status: 'succeeded', percent: 100, time: '12 分钟前', model: 'Flux Pro' },
-    { id: 'job-7b03', label: '配音合成', episode: 1, shot: 2, status: 'needs_review', percent: 100, time: '28 分钟前', model: 'Voice Clone' },
+    { id: 'job-9f2a', label: '视频生成', episode: 1, shot: 1, status: 'running', percent: 64, time: '2 分钟前', model: '默认模型' },
+    { id: 'job-8c11', label: '图片生成', episode: 1, shot: 4, status: 'succeeded', percent: 100, time: '12 分钟前', model: '默认模型' },
+    { id: 'job-7b03', label: '配音合成', episode: 1, shot: 2, status: 'needs_review', percent: 100, time: '28 分钟前', model: '默认音色' },
     { id: 'job-6e55', label: '成片导出', episode: 1, shot: 0, status: 'succeeded', percent: 100, time: '昨天 21:40', model: '720×1280 MP4' },
-    { id: 'job-5a90', label: '视频生成', episode: 2, shot: 3, status: 'failed', percent: 100, time: '昨天 18:12', model: 'Kling 2.1' },
+    { id: 'job-5a90', label: '视频生成', episode: 2, shot: 3, status: 'failed', percent: 100, time: '昨天 18:12', model: '默认模型' },
   ];
 
   const skillCategories = ['All', 'Short Dramas & Comics', 'Filmmaking', 'Anime & Gaming', 'Commercials', 'Creator Content', 'Effects', 'Music Videos'];

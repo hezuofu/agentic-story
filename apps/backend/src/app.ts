@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import type { Model } from '@agentic-box/core';
 import express, { type ErrorRequestHandler, type Request, type Response } from 'express';
 import { rateLimit } from 'express-rate-limit';
-import { endSession, selectWorkspace, SESSION_MS, sessionIdentity, startSession, type Identity } from './accounts.js';
+import { changeEmail, endSession, selectWorkspace, SESSION_MS, sessionIdentity, startSession, type Identity } from './accounts.js';
 import { bookRoutes } from './book-routes.js';
 import { adaptationSource, BookError } from './books.js';
 import { mediaRoutes } from './media-routes.js';
@@ -23,7 +23,9 @@ import { recentTasks } from './project-tasks.js';
 import { workspaceActivity } from './workspace-activity.js';
 import { creationSettings } from './creation.js';
 import { WritingError } from './writing.js';
+import { createModelProfile, updateModelProfile } from './model-registry.js';
 import { workflowRoutes } from './workflow-routes.js';
+import { catalogRoutes } from './catalog-routes.js';
 import { appShellRoutes } from './app-shell.js';
 import { rememberUiLocale, uiLocale } from './ui-locale.js';
 
@@ -43,7 +45,10 @@ function pageNumber(value: unknown) {
   return typeof value === 'string' && /^[1-9]\d{0,5}$/.test(value) ? Number(value) : 1;
 }
 
-export function createApp(db: Database, origin: URL, textModel?: Model, mediaStore = new LocalMediaStore(), mediaProvider?: MediaProvider) {
+export function createApp(db: Database, origin: URL, textModel?: Model, mediaStore = new LocalMediaStore(), mediaProvider?: MediaProvider,
+  modelAdminIds = process.env.STORY_MODEL_ADMIN_IDS ?? '') {
+  const modelAdmins = new Set(modelAdminIds.split(',').map((id) => id.trim()).filter(Boolean));
+  const canManageModels = (actor: Identity) => modelAdmins.has(actor.id);
   const app = express();
   const cookie = { httpOnly: true, sameSite: 'lax' as const, secure: origin.protocol === 'https:', path: '/' };
   app.disable('x-powered-by');
@@ -153,7 +158,72 @@ export function createApp(db: Database, origin: URL, textModel?: Model, mediaSto
   app.use(mediaRoutes(db, mediaStore, mediaProvider));
   app.use(teamRoutes(db, (response, workspace) => selectWorkspace(db, response.locals.sessionToken, workspace)));
   app.use(workflowRoutes(db, mediaProvider?.id));
+  app.use(catalogRoutes(db));
   app.get('/api/workspace/activity', async (_request, response) => response.json({ items: await workspaceActivity(db, response.locals.identity) }));
+
+  /* 模型注册表：可选模型列表 + 各模态默认模型（一次生成只请求一个模型，按媒体类型区分）。
+     返回启用与停用的模型供管理界面展示；archived 不再出现。 */
+  app.get('/api/media/models', async (_request, response) => {
+    const { rows } = await db.query(`SELECT m.id, m.key, m.display_name, m.description, m.modality, m.status, m.is_default,
+        v.version, v.provider_model_id, v.price_json
+      FROM story_model_profiles m
+      JOIN story_model_profile_versions v ON v.profile_id = m.id AND v.version = m.current_version
+      WHERE m.status <> 'archived' ORDER BY m.modality, m.is_default DESC, m.display_name, m.id`);
+    const defaults: Record<string, string | null> = { image: null, video: null, audio: null };
+    for (const row of rows as { modality: string; status: string; is_default: boolean; provider_model_id: string }[]) {
+      if (row.is_default && row.status === 'enabled' && row.modality in defaults) defaults[row.modality] = row.provider_model_id;
+    }
+    return response.json({ profiles: rows, defaults, canManage: canManageModels(response.locals.identity) });
+  });
+
+  /* Global registry mutations are authorized by deployment configuration. */
+  app.post('/api/media/models', async (request, response) => {
+    const me: Identity = response.locals.identity;
+    if (!canManageModels(me)) return problem(request, response, 403, '需要全局模型管理权限');
+    const body = request.body ?? {};
+    try {
+      const created = await createModelProfile(db, {
+        key: String(body.key ?? ''), displayName: String(body.displayName ?? ''), modality: String(body.modality ?? ''),
+        providerModelId: String(body.providerModelId ?? ''), description: typeof body.description === 'string' ? body.description : undefined,
+        price: body.price && typeof body.price === 'object' ? body.price as Record<string, unknown> : undefined,
+        isDefault: body.isDefault === true,
+      });
+      return response.status(201).json(created);
+    } catch (error) {
+      if (error instanceof WritingError) return problem(request, response, error.status, error.message);
+      throw error;
+    }
+  });
+
+  app.patch('/api/media/models/:id', async (request, response) => {
+    const me: Identity = response.locals.identity;
+    if (!canManageModels(me)) return problem(request, response, 403, '需要全局模型管理权限');
+    const body = request.body ?? {};
+    try {
+      return response.json(await updateModelProfile(db, request.params.id, {
+        status: typeof body.status === 'string' ? body.status : undefined,
+        displayName: typeof body.displayName === 'string' ? body.displayName : undefined,
+        providerModelId: typeof body.providerModelId === 'string' ? body.providerModelId : undefined,
+        isDefault: body.isDefault === undefined ? undefined : body.isDefault === true,
+      }));
+    } catch (error) {
+      if (error instanceof WritingError) return problem(request, response, error.status, error.message);
+      throw error;
+    }
+  });
+
+  app.post('/api/account/email', async (request, response) => {
+    const body = request.body ?? {};
+    if (typeof body.currentPassword !== 'string' || typeof body.email !== 'string') {
+      return response.status(400).json({ error: '请填写当前密码与 新邮箱' });
+    }
+    try {
+      const email = await changeEmail(db, response.locals.identity, body.currentPassword, body.email);
+      return response.json({ email });
+    } catch (error) {
+      return response.status(400).json({ error: error instanceof Error ? error.message : '邮箱修改失败' });
+    }
+  });
   app.get('/api/projects', async (request, response) => {
     const actor: Identity = response.locals.identity;
     const page = pageNumber(request.query.page);
@@ -167,6 +237,39 @@ export function createApp(db: Database, origin: URL, textModel?: Model, mediaSto
     if (!project) return problem(request, response, 404, '项目不存在');
     const source = project.source_kind === 'book_adaptation' ? await adaptationSource(db, actor.workspace_id, project.id) : null;
     return response.json({ ...project, source });
+  });
+  app.patch('/api/projects/:id', async (request, response) => {
+    const actor: Identity = response.locals.identity;
+    if (!['owner', 'editor'].includes(actor.role)) throw new WritingError(403, '需要编辑或所有者权限');
+    const project = await getProject(db, actor.workspace_id, request.params.id);
+    if (!project) return problem(request, response, 404, '项目不存在');
+    const body = request.body ?? {};
+    const updates: Array<string> = [];
+    const params: unknown[] = [actor.workspace_id, project.id];
+    if (typeof body.visualStyle === 'string') {
+      const style = body.visualStyle.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 200);
+      if (!style) return problem(request, response, 400, '视觉风格不能为空');
+      params.push(style);
+      updates.push(`visual_style = $${params.length}`);
+    }
+    if (typeof body.aspectRatio === 'string') {
+      if (!['9:16', '16:9', '1:1'].includes(body.aspectRatio)) return problem(request, response, 400, '画幅仅支持 9:16 / 16:9 / 1:1');
+      params.push(body.aspectRatio);
+      updates.push(`aspect_ratio = $${params.length}`);
+    }
+    if (body.plannedEpisodes !== undefined) {
+      const episodes = Number(body.plannedEpisodes);
+      if (!Number.isInteger(episodes) || episodes < 1 || episodes > 99) return problem(request, response, 400, '分集数量须为 1–99');
+      params.push(episodes);
+      updates.push(`planned_episodes = $${params.length}`);
+    }
+    if (!updates.length) return problem(request, response, 400, '缺少需要更新的项目设置');
+    const { rows: [updated] } = await db.query(
+      `UPDATE story_projects SET ${updates.join(', ')}, updated_at = now(), updated_by = $${params.length + 1}
+        WHERE workspace_id = $1 AND id = $2
+        RETURNING id, name, visual_style, aspect_ratio, planned_episodes, updated_at`,
+      [...params, actor.id]);
+    return response.json(updated ?? {});
   });
   app.post('/projects/:id/featured', async (request, response) => {
     const actor: Identity = response.locals.identity;
@@ -188,7 +291,9 @@ export function createApp(db: Database, origin: URL, textModel?: Model, mediaSto
       const message = '项目名称须为 1 至 120 个字符且不包含控制字符';
       return problem(request, response, 400, message);
     }
-    const project = await createProject(db, actor, name, response.locals.requestId, idea, compose ? creationSettings(request.body) : undefined);
+    /* API 建项目与 compose 一样接受 style/ratio/episodes 设置；普通表单提交不传 */
+    const settings = api || compose ? creationSettings(request.body) : undefined;
+    const project = await createProject(db, actor, name, response.locals.requestId, idea, settings);
     const id = encodeURIComponent(project.id);
     return api ? response.location(`/api/projects/${id}`).status(201).json(project) : response.redirect(303, `/projects/${id}${idea ? '/writing?kind=bible' : ''}`);
   });

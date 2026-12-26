@@ -1,6 +1,6 @@
 # 模型与指令管理详细设计
 
-本节是待实施设计。当前模型由部署参数初始化，写作 Agent 使用内置指令，`story_prompt_versions` 按镜头保存制作提示词。设计覆盖模型管理、提示词发布及两者在写作、报价、任务执行中的实际生效方式。
+§1 全局模型表已实施（迁移 019/020 + `backend/src/model-registry.ts`）：`story_model_profiles` / `story_model_profile_versions` 落库，模型清单与默认配置完全由注册表维护（管理 API `POST/PATCH /api/media/models`，仅 workspace owner；`is_default` 每模态唯一），环境参数仅提供供应商连接配置（base URL / API key / 协议路径），不再决定模型清单；启动时仅登记本地确定能力（`seedLocalCapabilities`：本地英语 TTS），`GET /api/media/models` 暴露可选模型与各模态默认，任务入队与报价按「项目所选 profile 当前版本 → 注册表默认」解析，无默认时 503。§1 的管理界面（模型增删/停用/价格配置）与 §2 用户指令仍为待实施设计；写作 Agent 使用内置指令，`story_prompt_versions` 按镜头保存制作提示词。
 
 ## 1. 全局模型表
 

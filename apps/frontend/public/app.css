@@ -503,6 +503,10 @@ details.chapter>div{margin:0 16px 16px}
 .drop-hint p{margin-top:12px;font-size:12px;color:var(--text-muted)}
 .creator-pill{height:30px;padding:0 12px;border-radius:999px;display:inline-flex;align-items:center;gap:5px;border:1px solid var(--border-strong);background:var(--bg-elevated);color:var(--text-secondary);font-size:12px;white-space:nowrap}
 .creator-pill.active{background:var(--text-primary);color:var(--bg-canvas);border-color:var(--text-primary);font-weight:500}
+.creator-pill select{background:transparent;border:none;color:inherit;font:inherit;font-size:12px;cursor:pointer;outline:none;-webkit-appearance:none;appearance:none;padding-right:12px;background-image:linear-gradient(45deg,transparent 50%,currentColor 50%),linear-gradient(135deg,currentColor 50%,transparent 50%);background-position:calc(100% - 8px) 55%,calc(100% - 4px) 55%;background-size:4px 4px;background-repeat:no-repeat}
+.creator-pill select option{color:var(--text-primary);background:var(--bg-elevated)}
+.creator-pill input[type=number]{background:transparent;border:none;color:inherit;font:inherit;outline:none;-moz-appearance:textfield;appearance:textfield}
+.creator-pill input[type=number]::-webkit-outer-spin-button,.creator-pill input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 .creator-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px;flex-wrap:wrap}
 .creator-footer .btn-white{border-radius:999px}
 .creator-projects-head{display:flex;align-items:center;justify-content:space-between;margin:36px 0 16px}
@@ -834,10 +838,10 @@ a.creator-cover{display:block}
 .skills-grid .skill-card{background:var(--bg-surface);border:1px solid var(--border-subtle);border-radius:14px;overflow:hidden;cursor:pointer}
 .skills-grid .skill-cover{height:176px;position:relative}
 .skills-grid .skill-cover .art,.skills-grid .skill-cover .scrim{position:absolute;inset:0}
-.skill-star{position:absolute;right:10px;bottom:8px;color:#fff;font-size:16px;opacity:.85}
+.skill-star{position:absolute;right:10px;bottom:8px;color:#fff;font-size:16px;opacity:.85;background:none;border:0;padding:0;cursor:pointer}
 .skills-grid .skill-body{padding:10px 12px 12px}
 .skills-grid .skill-body h3{font-size:14px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.skill-star-sm{color:var(--text-muted);font-size:15px}
+.skill-star-sm{color:var(--text-muted);font-size:15px;background:none;border:0;padding:0;cursor:pointer}
 .skill-intro{font-size:11px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:4px}
 .skills-composer{position:fixed;left:calc(68px + 50% - 340px);bottom:18px;width:min(680px,calc(100vw - 100px));min-height:48px;border-radius:999px;border:1px solid var(--border-strong);background:var(--bg-elevated);box-shadow:var(--shadow-float);display:flex;align-items:center;gap:10px;padding:6px 8px 6px 16px;z-index:40;font-size:12px;color:var(--text-muted)}
 .skills-composer > span:nth-child(2){flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -995,7 +999,11 @@ a.creator-cover{display:block}
 /* ======== Project 入口 / 无限画布 / My Work ======== */
 .cv-home{display:flex;height:calc(100vh - 52px);overflow:hidden}
 .cv-home-side{width:216px;flex:none;border-right:1px solid var(--border-subtle);background:var(--bg-surface);display:flex;flex-direction:column;padding:0 12px 12px}
-.cv-home-side-top{height:52px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--border-subtle);margin:0 -12px 12px;padding:0 14px}
+/* 折叠画布侧栏：保留顶部折叠按钮，可再次展开 */
+body.canvas-side-collapsed .cv-home-side{width:56px;padding:0 6px 12px}
+body.canvas-side-collapsed .cv-home-side > :not(.cv-home-side-top){display:none}
+body.canvas-side-collapsed .cv-home-side-top{justify-content:center;margin:0 -6px 0;padding:0 6px;border-bottom:1px solid var(--border-subtle)}
+body.canvas-side-collapsed .cv-projects-menu{display:none}
 .cv-projects-menu{font-size:13px;font-weight:500}
 .cv-collapse{color:var(--text-muted);font-size:13px}
 .cv-new-work{height:32px;border-radius:999px;border:1px solid var(--border-strong);background:var(--bg-elevated);color:var(--text-secondary);font-size:12px;flex:none}
@@ -1107,6 +1115,23 @@ a.creator-cover{display:block}
 .cv-dock-rows label{font-size:10px;color:var(--text-muted)}
 .cv-dock-rows b{font-size:11px;font-weight:500;word-break:break-all;line-height:16px}
 .cv-dock-tip{font-size:10px;color:var(--text-muted);line-height:16px;margin:2px 0 10px}
+.cv-run-notice{margin-left:8px;padding-left:8px;border-left:1px solid var(--border-subtle);font-size:10px;color:var(--accent);white-space:nowrap}
+.cv-takes{margin-top:10px;padding-top:8px;border-top:1px solid var(--border-subtle);display:flex;flex-direction:column;gap:6px}
+.cv-takes-head{font-size:10px;color:var(--text-muted)}
+.cv-take{padding:6px 8px;border-radius:8px;background:var(--bg-subtle);font-size:10px}
+.cv-take-top{display:flex;justify-content:space-between;gap:6px;color:var(--text-secondary)}
+.cv-take-fail{color:var(--warning)}
+.cv-take-sum{margin:3px 0 5px;font-size:10px;color:var(--text-muted);line-height:14px}
+.cv-proposals{position:absolute;left:12px;bottom:120px;width:min(340px,calc(100% - 24px));max-height:240px;overflow-y:auto;z-index:9;display:flex;flex-direction:column;gap:8px}
+.cv-proposal-card{padding:10px 12px;border-radius:10px;border:1px solid var(--border-subtle);background:var(--bg-elevated);box-shadow:var(--shadow-float)}
+.cv-proposal-card.proposed{border-color:var(--accent);background:color-mix(in srgb,var(--bg-elevated) 78%,transparent);backdrop-filter:blur(8px)}
+.cv-proposal-head{display:flex;align-items:center;gap:8px;font-size:11.5px}
+.cv-proposal-head b{flex:1;font-weight:600}
+.cv-proposal-state{font-size:10px;color:var(--accent)}
+.cv-proposal-goal{margin:6px 0 4px;font-size:11px;line-height:16px;color:var(--text-primary);word-break:break-word}
+.cv-proposal-meta{font-size:10px;color:var(--text-muted)}
+.cv-proposal-acts{display:flex;gap:6px;margin-top:8px}
+.cv-proposal-result{margin-top:6px;line-height:15px}
 
 /* ======== 项目功能统一头部 ======== */
 .proj-head{border-bottom:1px solid var(--border-subtle);padding:16px 0 0;margin-bottom:20px}
@@ -1136,6 +1161,9 @@ a.creator-cover{display:block}
   .canvas-top-right{right:8px;top:6px;gap:4px}
   .canvas-top-right .btn{padding:4px 7px;font-size:10px}
   .cv-tabs{top:44px;left:8px;max-width:calc(100% - 16px);overflow-x:auto;padding:3px 4px}
+  .cv-run-notice{display:none}
+  .cv-proposals{left:8px;bottom:118px;width:calc(100% - 16px);max-height:190px}
+  .cv-dock{max-height:calc(100% - 180px);overflow-y:auto}
 }
 
 /* ======== 批次 B / C：创作效率与 Agent 生态 ======== */

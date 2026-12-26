@@ -12,6 +12,8 @@ export function mayWrite(role: WorkspaceRole, method: string, path: string) {
   if (/^\/(?:api\/)?projects\/[^/]+\/files(?:\/|$)/i.test(path)) return role !== 'viewer';
   if (/^\/(?:api\/)?projects\/[^/]+\/production\/entities\/[^/]+\/media\/?$/i.test(path)) return role !== 'viewer';
   const decision = /^\/(?:api\/)?projects\/[^/]+\/(writing\/decision|production\/episodes\/[^/]+\/(adoption|shot-media)|workflow\/(adoption|takes|quotes\/[^/]+\/confirm|reviews\/[^/]+\/decision|delivery\/export))\/?$/i.test(path);
+  if (/^\/api\/catalog\/(?:skills\/[^/]+\/favorite|submissions)\/?$/i.test(path)) return role !== 'viewer';
+  if (/^\/api\/catalog\/skill-reviews\/[^/]+\/decision\/?$/i.test(path)) return role === 'owner' || role === 'reviewer';
   return role === 'owner' || (decision ? role === 'reviewer' : role === 'editor');
 }
 
@@ -41,7 +43,7 @@ export function teamRoutes(db: Database, switchWorkspace: (response: Response, w
     const notices = await workspaceActivity(db, identity, 100);
     const { rows: members } = identity.role !== 'owner' ? { rows: [] } : await db.query<Member>(`SELECT u.email, m.role, m.active FROM story_workspace_members m
       JOIN story_users u ON u.id = m.user_id WHERE m.workspace_id = $1 ORDER BY u.email`, [identity.workspace_id]);
-    return response.json({ spaces, workspace: identity.workspace_id, role: identity.role, quota, notices, members });
+    return response.json({ spaces, workspace: identity.workspace_id, role: identity.role, quota, notices, members, me: identity.email });
   });
   router.post('/team/select', async (request, response) => {
     if (!await switchWorkspace(response, writingText(request.body?.workspace, 256))) throw new WritingError(404, '工作区不可访问');

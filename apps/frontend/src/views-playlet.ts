@@ -42,7 +42,7 @@ import { API } from './api.js';
         <div class="creator-cover"><div class="art">${art(p.seed, 'wide')}</div><div class="scrim"></div><span style="position:absolute;right:10px;top:10px">${badge(p.status, p.status === '已成片' ? 'success' : 'accent')}</span></div>
         <div class="card-pad"><h3 style="font-size:15px">${esc(p.name)}</h3><p class="muted small" style="margin:6px 0 10px">${p.episodes} Episodes · ${esc(p.updated)}</p>
           <div class="row"><span class="chip">${esc(p.ratio)}</span><span class="chip">${p.progress}%</span><span class="accent small" style="margin-left:auto">进入工作台 →</span></div></div></article>`).join('')}</div>
-      <div class="show-foot"><button class="btn btn-ghost btn-sm" data-action="toast" data-value="已新建短剧项目草稿（mock）">+ 新建项目</button></div>
+      <div class="show-foot"><a class="btn btn-ghost btn-sm" href="#/creator">+ 新建项目</a></div>
     </div>`;
   }
 
@@ -75,9 +75,9 @@ import { API } from './api.js';
         <a class="creator-tab active" href="#/playlet/upload">↑ Upload My Script</a>
         <a class="creator-tab" href="#/playlet/generate">▤ Generate Script with AI</a></div>
         <form class="creator-inner" data-action="composer-submit">
-          <div class="creator-drop"><div class="row" style="justify-content:center;margin-bottom:14px"><label class="creator-pill${s.pasteMode ? '' : ' active'}">↑ Upload My Script<input type="file" accept=".txt,.md,.markdown,.docx" hidden></label>
+          <div class="creator-drop"><div class="row" style="justify-content:center;margin-bottom:14px"><label class="creator-pill${s.pasteMode ? '' : ' active'}">↑ Upload My Script<input type="file" accept=".txt,.md,.markdown,.docx" data-action="upload-script" hidden></label>
             <button type="button" class="creator-pill${s.pasteMode ? ' active' : ''}" data-action="paste-mode" data-value="paste">Paste Script</button></div>
-            ${s.pasteMode ? html`<textarea name="script" rows="8" placeholder="Paste your script here. Supports TXT/DOCX/Markdown formats; up to 100,000 characters"></textarea><div class="creator-count num">0 / 100000</div>`
+            ${s.pasteMode ? html`<textarea name="script" rows="8" placeholder="Paste your script here. Supports TXT/DOCX/Markdown formats; up to 100,000 characters">${esc(s.uploadedScript || '')}</textarea><div class="creator-count num">0 / 100000</div>`
               : html`<div class="drop-hint"><p>Supports TXT/DOCX/Markdown formats; script length up to 100,000 characters.</p><p class="muted small">Drag and drop here to upload</p><button type="button" class="btn btn-ghost btn-sm" data-action="paste-mode" data-value="paste">改用粘贴输入</button></div>`}</div>
           <div class="creator-footer"><div class="row wrap"><span class="creator-pill">✧ Style Library ▾</span><span class="creator-pill">▯ 9:16 ▾</span><span class="creator-pill num">05 Episodes ▾</span></div>
             <button class="btn btn-primary btn-sm" type="submit">Start Creating</button></div></form></div>
@@ -115,25 +115,30 @@ import { API } from './api.js';
           <button class="btn btn-quiet btn-sm" data-action="conflict-modal">409 冲突</button><a class="btn btn-white btn-sm" href="#/playlet/${id}/assets">Next</a></div>
       </div>`;
     } else if (current[0] === 'assets') {
-      const chars = m.entities.filter((e) => e.kind === 'character');
+      const cats: Array<[string, string, string]> = [['Characters List', 'character', 'Background Props'], ['Scenes List', 'location', 'Scene Consistency'], ['Props List', 'prop', 'Props Continuity']];
+      const sdCat = S().sdAssetCat || 'character';
+      const catLabel = cats.find(([, k]) => k === sdCat)?.[0] || 'Characters List';
+      const kindNames: Record<string, string> = { character: 'Character', location: 'Scene', prop: 'Prop' };
+      const list = m.entities.filter((e) => e.kind === sdCat);
       body = html`<div class="sd-assets-page">
-        <div class="sd-assets-bar"><div class="sd-asset-cats">${[['Characters List', 'Background Props'], ['Scenes List', 'Scene Consistency'], ['Props List', 'Props Continuity']].map(([label, tip], i) => `<button class="sd-asset-cat${i === 0 ? ' active' : ''}" data-action="toast" data-value="已切换到「${label}」（mock）"><span class="sd-asset-tip">${tip}</span>${label}</button>`).join('')}</div>
-          <div class="row"><button class="btn btn-quiet btn-sm" data-action="toast" data-value="已同步资产（mock）">↻ Sync Assets</button><span class="small muted">Auto Sync</span><button class="switch${S().autoSync ? ' on' : ''}" data-action="toggle-sync" aria-label="Auto Sync"><i></i></button></div></div>
-        <div class="sd-add-bar"><div><b>Add New Character</b><p class="small muted">Create a Blank Character or Add from Library.</p></div>
+        <div class="sd-assets-bar"><div class="sd-asset-cats">${cats.map(([label, kind, tip]) => `<button class="sd-asset-cat${sdCat === kind ? ' active' : ''}" data-action="sd-asset-cat" data-value="${kind}"><span class="sd-asset-tip">${tip}</span>${label}</button>`).join('')}</div>
+          <div class="row"><button class="btn btn-quiet btn-sm" data-action="sync-assets">↻ Sync Assets</button><span class="small muted">Auto Sync</span><button class="switch${S().autoSync ? ' on' : ''}" data-action="toggle-sync" aria-label="Auto Sync"><i></i></button></div></div>
+        <div class="sd-add-bar"><div><b>Add New ${kindNames[sdCat] || 'Item'}</b><p class="small muted">Create a Blank ${kindNames[sdCat] || 'Item'} or Add from Library.</p></div>
           <button class="btn btn-white btn-sm" data-action="add-entity">+ Add</button></div>
-        <div class="sd-char-grid">${chars.map((e, i) => `<article class="sd-char-card" data-action="asset-detail" data-value="${e.id}">
+        <div class="sd-char-grid">${list.map((e, i) => `<article class="sd-char-card" data-action="asset-detail" data-value="${e.id}">
           <div class="sd-char-head"><span class="sd-char-avatar"><div class="art">${art('asset-' + (i + 1), 'portrait')}</div></span><div class="grow"><h3>${esc(e.name)}</h3><span class="small muted">Variant Added <b class="num">${e.adopted}/${e.variants}</b></span></div>
-            <button class="icon-btn-sm" data-action="toast" data-value="更多操作（mock）">···</button></div>
+            <button class="icon-btn-sm" data-action="asset-detail" data-value="${e.id}" title="查看版本与引用">···</button></div>
           <div class="sd-char-foot"><button class="btn btn-primary btn-sm" data-action="quote-modal" data-count="1" data-scope="${esc(e.name)} · 生成角色变体">✦ Generate</button>
             <div class="sd-char-variants">${e.variantsList.map((v, k) => html`<div class="sd-char-var"><div class="art">${art('asset-' + (i + 1 + k), 'portrait')}</div><span>${esc(v)}</span></div>`).join('')}</div><span class="sd-char-plus">+</span></div>
-        </article>`).join('')}</div>
+        </article>`).join('')}
+        ${list.length ? '' : html`<div class="empty-state"><p>当前项目暂无「${esc(catLabel)}」类资产，可点上方 + Add 创建</p></div>`}</div>
         <div class="sd-float-bar"><span class="dot-accent"></span><span class="small">The assets on this page will be used throughout ...</span><span class="spacer"></span>
-          <button class="btn btn-quiet btn-sm" data-action="quote-modal" data-count="${chars.length}">Generate All Character Images</button><a class="btn btn-white btn-sm" href="#/playlet/${id}/videos">Next</a></div>
+          <button class="btn btn-quiet btn-sm" data-action="quote-modal" data-count="${list.length}">Generate All Character Images</button><a class="btn btn-white btn-sm" href="#/playlet/${id}/videos">Next</a></div>
       </div>`;
     } else {
       body = html`<div class="sd-episodes-page">
         <div class="row"><h2 style="font-size:15px">${m.episodes.length} Episodes</h2><span class="spacer"></span>
-          <button class="btn btn-quiet btn-sm" data-action="toast" data-value="已新增分集草稿（mock）">+ New Episode</button><button class="btn btn-white btn-sm" data-action="quote-modal" data-count="5">Bulk Select</button></div>
+          <button class="btn btn-quiet btn-sm" data-action="episode-new">+ New Episode</button><button class="btn btn-white btn-sm" data-action="quote-modal" data-count="5">Bulk Select</button></div>
         <div class="sd-episode-grid">${m.episodes.map((e, i) => html`<article class="sd-episode-wide"><span class="sd-ep-num num">${e.number}</span>
           <div class="sd-ep-thumb"><div class="art">${art('asset-' + (i + 1), 'wide')}</div><div class="scrim"></div><span class="sd-ep-play">▣</span></div>
           <div class="sd-ep-body"><h3>${esc(e.title)}</h3><p class="small muted">${e.characters} Characters | ${e.scenes} Scene</p>
@@ -146,20 +151,22 @@ import { API } from './api.js';
 
   /* ============ Publish Short Drama 表单（对应 sd-publish-form） ============ */
   function renderPublish() {
+    const m = M();
+    const firstEpisode = (m.episodes[0] && m.episodes[0].title) || '';
     return html`<div class="page">
       ${pt(t('My Work · Publish Short Drama'), t('Publish your work, and outstanding creations will receive exclusive exposure on the homepage.'), html`<a class="btn btn-ghost btn-sm" href="#/my-work">返回 My Work</a>`)}
-      <div class="publish-layout"><div class="card card-pad"><div class="fields">
-        <label>Select Works *<select><option>第 1 集 · 心魔誓写与官方模板（720×1280）</option><option>第 2 集 · 第七十二号工单（720×1280）</option><option>第 3 集 · 回访与反证（720×1280）</option></select></label>
+      <div class="publish-layout"><div class="card card-pad"><form class="fields" data-action="publish-submit">
+        <label>Select Works *<select name="episode"><option>${esc(firstEpisode || '第 1 集')}</option>${m.episodes.slice(1).map((e) => html`<option>${esc(e.title)}</option>`).join('')}</select></label>
         <p class="muted small">Supports resolutions of 720p and higher only</p>
         <label>Artwork: Cover<input type="file" accept="image/*"></label>
         <p class="muted small">The first frame image is used by default; upload is supported</p>
-        <label>Title of the work * <span class="muted">0/30</span><input value="修仙界投诉客服中心" maxlength="30"></label>
-        <label>Synopsis * <span class="muted">0/500</span><textarea rows="4" maxlength="500">天庭客服中心接到一桩投诉，散修林歌误填心魔誓，被判定违约三百年……</textarea></label>
-        <label>Script Description<textarea rows="2">三段式漫剧流水线产出，5 集</textarea></label>
-        <div class="row"><button class="btn btn-primary btn-sm" data-action="toast" data-value="投稿表单已提交审核（mock）">Publish Short Drama</button><button class="btn btn-ghost btn-sm" data-action="toast" data-value="已保存为草稿（mock）">保存草稿</button></div>
-      </div></div>
-      <aside class="publish-preview"><span class="small muted">封面预览</span><div class="publish-cover"><div class="art">${art('publish-cover', 'portrait')}</div><div class="scrim"></div><div class="publish-cover-text"><b>修仙界投诉客服中心</b><span>720 × 1280 · 第 1 集</span></div></div>
-        <div class="notice-bar info" style="margin-top:14px">投稿展示与母版渠道发行互不干扰；投稿记录可在 My Work 查看审核状态。</div></aside></div>
+        <label>Title of the work * <span class="muted">0/30</span><input name="workTitle" value="${esc(m.activeProject.name)}" maxlength="30" required></label>
+        <label>Synopsis * <span class="muted">0/500</span><textarea name="synopsis" rows="4" maxlength="500" required>${esc(m.activeProject.synopsis || m.activeProject.name)}</textarea></label>
+        <label>Script Description<textarea name="scriptDescription" rows="2">${esc(m.activeProject.outline || '')}</textarea></label>
+        <div class="row"><button class="btn btn-primary btn-sm" type="submit">Publish Short Drama</button><a class="btn btn-ghost btn-sm" href="#/my-work">返回 My Work</a></div>
+      </form></div>
+      <aside class="publish-preview"><span class="small muted">封面预览</span><div class="publish-cover"><div class="art">${art('publish-cover', 'portrait')}</div><div class="scrim"></div><div class="publish-cover-text"><b>${esc(m.activeProject.name)}</b><span>720 × 1280 · 第 1 集</span></div></div>
+        <div class="notice-bar info" style="margin-top:14px">投稿展示与母版渠道发行互不干扰；${API.enabled ? '提交后写入数据库 story_showcase_submissions，记录可在 My Work 查看。' : '投稿记录可在 My Work 查看审核状态。'}</div></aside></div>
     </div>`;
   }
 
@@ -169,7 +176,7 @@ import { API } from './api.js';
     return html`<div class="page">${pt(t('My Work'), t('已发布作品、待审投稿与成片母版'), html`<a class="btn btn-primary btn-sm" href="#/playlet/publish">Publish Short Drama</a>`)}
       <div class="grid-3">${m.exports.map((x, i) => html`<article class="card card-pad"><div class="row"><h3 style="font-size:15px">第 ${x.episode} 集 · ${esc(x.title)}</h3>${badge(i === 0 ? '已发布' : '审核中', i === 0 ? 'success' : 'warn')}</div>
         <p class="muted small" style="margin:8px 0 12px">${x.width} × ${x.height} · ${esc(x.version)} · ${esc(x.time)}</p>
-        <div class="row"><span class="chip">720p+</span><button class="btn btn-ghost btn-sm" style="margin-left:auto" data-action="toast" data-value="已复制作品分享链接（mock）">分享</button></div></article>`).join('')}</div>
+        <div class="row"><span class="chip">720p+</span><button class="btn btn-ghost btn-sm" style="margin-left:auto" data-action="copy-text" data-value="${esc(location.origin + location.pathname + '#/show')}">分享</button></div></article>`).join('')}</div>
       ${pt(t('成片母版'), t('按固定输入版本导出，交付前自动执行检查'))}
       <div class="list">${m.exports.map((x) => html`<div class="list-item"><span class="rev num">EP${x.episode}</span><div class="grow"><div class="t">${esc(x.title)} · ${x.width}×${x.height} MP4</div><div class="d">${esc(x.version)} · ${esc(x.time)}</div></div>${badge('母版就绪', 'success')}<button class="btn btn-quiet btn-sm" data-action="export-final">交付检查</button></div>`).join('')}</div></div>`;
   }

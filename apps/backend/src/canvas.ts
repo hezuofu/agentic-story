@@ -34,6 +34,7 @@ export type CanvasRecord = {
   id: string;
   name: string;
   revision: number;
+  is_public: boolean;
   nodes: CanvasNode[];
   edges: CanvasEdge[];
   created_at: string;
@@ -44,6 +45,7 @@ export type CanvasSummary = {
   id: string;
   name: string;
   revision: number;
+  is_public: boolean;
   nodes: number;
   edges: number;
   updated_at: string;
@@ -153,6 +155,7 @@ type CanvasRow = {
   id: string;
   name: string;
   revision: number;
+  is_public: boolean;
   nodes_json: CanvasNode[] | string;
   edges_json: CanvasEdge[] | string;
   created_at: string;
@@ -165,7 +168,7 @@ function parseJson<T>(value: T[] | string): T[] {
 
 function toRecord(row: CanvasRow): CanvasRecord {
   return {
-    id: row.id, name: row.name, revision: row.revision,
+    id: row.id, name: row.name, revision: row.revision, is_public: Boolean(row.is_public),
     nodes: parseJson(row.nodes_json), edges: parseJson(row.edges_json),
     created_at: row.created_at, updated_at: row.updated_at,
   };
@@ -173,12 +176,12 @@ function toRecord(row: CanvasRow): CanvasRecord {
 
 export async function listCanvases(db: Queries, actor: Identity, project: string): Promise<CanvasSummary[]> {
   const { rows } = await db.query<CanvasRow & { nodes_json: unknown; edges_json: unknown }>(
-    `SELECT id, name, revision, nodes_json, edges_json, created_at, updated_at
-      FROM story_canvases WHERE workspace_id = $1 AND project_id = $2
+    `SELECT id, name, revision, is_public, nodes_json, edges_json, created_at, updated_at
+      FROM story_canvases WHERE workspace_id = $1 AND project_id = $2 AND archived_at IS NULL
       ORDER BY (id = $3) DESC NULLS LAST, updated_at DESC, id`,
     [actor.workspace_id, project, DEFAULT_CANVAS_ID]);
   return rows.map((row) => ({
-    id: row.id, name: row.name, revision: row.revision,
+    id: row.id, name: row.name, revision: row.revision, is_public: Boolean(row.is_public),
     nodes: parseJson<CanvasNode>(row.nodes_json as unknown as CanvasNode[]).length,
     edges: parseJson<CanvasEdge>(row.edges_json as unknown as CanvasEdge[]).length,
     updated_at: row.updated_at,
@@ -187,8 +190,8 @@ export async function listCanvases(db: Queries, actor: Identity, project: string
 
 export async function getCanvas(db: Queries, actor: Identity, project: string, canvasId = DEFAULT_CANVAS_ID): Promise<CanvasRecord | null> {
   const { rows: [row] } = await db.query<CanvasRow>(
-    `SELECT id, name, revision, nodes_json, edges_json, created_at, updated_at
-      FROM story_canvases WHERE workspace_id = $1 AND project_id = $2 AND id = $3`,
+    `SELECT id, name, revision, is_public, nodes_json, edges_json, created_at, updated_at
+      FROM story_canvases WHERE workspace_id = $1 AND project_id = $2 AND id = $3 AND archived_at IS NULL`,
     [actor.workspace_id, project, cleanText(canvasId, 80) || DEFAULT_CANVAS_ID]);
   return row ? toRecord(row) : null;
 }
@@ -204,17 +207,18 @@ export async function saveCanvas(db: Database, actor: Identity, project: string,
   const keys = [actor.workspace_id, project, id];
   const saved = await db.transaction(async (client) => {
     const { rows: [existing] } = await client.query<CanvasRow>(
-      `SELECT id, name, revision, nodes_json, edges_json, created_at, updated_at
-        FROM story_canvases WHERE workspace_id = $1 AND project_id = $2 AND id = $3 FOR UPDATE`, keys);
+      `SELECT id, name, revision, is_public, nodes_json, edges_json, created_at, updated_at
+        FROM story_canvases WHERE workspace_id = $1 AND project_id = $2 AND id = $3 AND archived_at IS NULL FOR UPDATE`, keys);
     if (expected === 0 && !existing) {
       const { rows: [inserted] } = await client.query<CanvasRow>(
         `INSERT INTO story_canvases (workspace_id, project_id, id, name, revision, nodes_json, edges_json)
           VALUES ($1, $2, $3, $4, 1, $5::jsonb, $6::jsonb) ON CONFLICT DO NOTHING
-          RETURNING id, name, revision, nodes_json, edges_json, created_at, updated_at`,
+          RETURNING id, name, revision, is_public, nodes_json, edges_json, created_at, updated_at`,
         [...keys, '主画布', JSON.stringify(nodes), JSON.stringify(edges)]);
       if (inserted) return toRecord(inserted);
-      const { rows: [rival] } = await client.query<CanvasRow>(
-        `SELECT revision FROM story_canvases WHERE workspace_id = $1 AND project_id = $2 AND id = $3`, keys);
+      const { rows: [rival] } = await client.query<{ revision: number; archived_at: Date | null }>(
+        `SELECT revision, archived_at FROM story_canvases WHERE workspace_id = $1 AND project_id = $2 AND id = $3`, keys);
+      if (rival?.archived_at) throw new WritingError(404, '画布已归档');
       throw new CanvasConflict(rival?.revision ?? 1);
     }
     if (!existing) throw new WritingError(404, '画布不存在');
@@ -223,7 +227,7 @@ export async function saveCanvas(db: Database, actor: Identity, project: string,
       `UPDATE story_canvases SET nodes_json = $4::jsonb, edges_json = $5::jsonb,
         revision = revision + 1, updated_at = now()
         WHERE workspace_id = $1 AND project_id = $2 AND id = $3 AND revision = $6
-        RETURNING id, name, revision, nodes_json, edges_json, created_at, updated_at`,
+        RETURNING id, name, revision, is_public, nodes_json, edges_json, created_at, updated_at`,
       [...keys, JSON.stringify(nodes), JSON.stringify(edges), expected]);
     if (!updated) {
       const { rows: [rival] } = await client.query<CanvasRow>(
@@ -241,7 +245,7 @@ export async function createCanvas(db: Database, actor: Identity, project: strin
   const cleanName = cleanText(name, 120);
   if (!cleanName) throw new WritingError(400, '画布名称不能为空');
   const { rows: [count] } = await db.query<{ total: number }>(
-    'SELECT count(*)::int AS total FROM story_canvases WHERE workspace_id = $1 AND project_id = $2',
+    'SELECT count(*)::int AS total FROM story_canvases WHERE workspace_id = $1 AND project_id = $2 AND archived_at IS NULL',
     [actor.workspace_id, project]);
   if ((count?.total ?? 0) >= MAX_CANVASES) throw new WritingError(400, `单项目最多 ${MAX_CANVASES} 个画布`);
   const id = 'c-' + randomUUID().slice(0, 8);
@@ -249,7 +253,7 @@ export async function createCanvas(db: Database, actor: Identity, project: strin
     const { rows: [row] } = await client.query<CanvasRow>(
       `INSERT INTO story_canvases (workspace_id, project_id, id, name, revision, nodes_json, edges_json)
         VALUES ($1, $2, $3, $4, 0, '[]'::jsonb, '[]'::jsonb)
-        RETURNING id, name, revision, nodes_json, edges_json, created_at, updated_at`,
+        RETURNING id, name, revision, is_public, nodes_json, edges_json, created_at, updated_at`,
       [actor.workspace_id, project, id, cleanName]);
     return toRecord(row);
   });
@@ -258,16 +262,24 @@ export async function createCanvas(db: Database, actor: Identity, project: strin
 }
 
 export async function renameCanvas(db: Database, actor: Identity, project: string,
-  canvasId: string, name: string, request: string): Promise<CanvasRecord> {
+  canvasId: string, name: string, request: string, isPublic?: boolean): Promise<CanvasRecord> {
+  /* 名称与公开状态可独立更新：PATCH 只应用提供的字段 */
   const cleanName = cleanText(name, 120);
-  if (!cleanName) throw new WritingError(400, '画布名称不能为空');
+  const wantsName = cleanName.length > 0;
+  const wantsPublic = typeof isPublic === 'boolean';
+  if (!wantsName && !wantsPublic) throw new WritingError(400, '缺少需要更新的画布字段');
+  const keys = [actor.workspace_id, project, cleanText(canvasId, 80)];
   const { rows: [row] } = await db.query<CanvasRow>(
-    `UPDATE story_canvases SET name = $4, updated_at = now()
-      WHERE workspace_id = $1 AND project_id = $2 AND id = $3
-      RETURNING id, name, revision, nodes_json, edges_json, created_at, updated_at`,
-    [actor.workspace_id, project, cleanText(canvasId, 80), cleanName]);
+    `UPDATE story_canvases SET ${[
+      wantsName ? 'name = $4' : '',
+      wantsPublic ? `is_public = $${wantsName ? 5 : 4}` : '',
+    ].filter(Boolean).join(', ')}, updated_at = now()
+      WHERE workspace_id = $1 AND project_id = $2 AND id = $3 AND archived_at IS NULL
+      RETURNING id, name, revision, is_public, nodes_json, edges_json, created_at, updated_at`,
+    wantsName ? [...keys, cleanName, wantsPublic ? isPublic : undefined].filter((x) => x !== undefined)
+      : [...keys, isPublic]);
   if (!row) throw new WritingError(404, '画布不存在');
-  await auditWriting(db, actor, project, 'canvas.renamed', request);
+  await auditWriting(db, actor, project, wantsName ? 'canvas.renamed' : 'canvas.visibility', request);
   return toRecord(row);
 }
 
@@ -276,15 +288,16 @@ export async function deleteCanvas(db: Database, actor: Identity, project: strin
   const keys = [actor.workspace_id, project];
   const result = await db.transaction(async (client) => {
     const { rows } = await client.query<{ id: string }>(
-      'SELECT id FROM story_canvases WHERE workspace_id = $1 AND project_id = $2', keys);
+      'SELECT id FROM story_canvases WHERE workspace_id = $1 AND project_id = $2 AND archived_at IS NULL ORDER BY id FOR UPDATE', keys);
     if (rows.length <= 1) throw new WritingError(400, '项目至少保留一个画布');
     const id = cleanText(canvasId, 80);
     const { rowCount } = await client.query(
-      'DELETE FROM story_canvases WHERE workspace_id = $1 AND project_id = $2 AND id = $3', [...keys, id]);
+      `UPDATE story_canvases SET archived_at = now(), is_public = false, updated_at = now()
+       WHERE workspace_id = $1 AND project_id = $2 AND id = $3 AND archived_at IS NULL`, [...keys, id]);
     if (!rowCount) throw new WritingError(404, '画布不存在');
     return { deleted: id };
   });
-  await auditWriting(db, actor, project, 'canvas.deleted', request);
+  await auditWriting(db, actor, project, 'canvas.archived', request);
   return result;
 }
 
@@ -338,8 +351,8 @@ export async function bindToCanvas(db: Database, actor: Identity, project: strin
   const keys = [actor.workspace_id, project, id];
   const saved = await db.transaction(async (client) => {
     const { rows: [existing] } = await client.query<CanvasRow>(
-      `SELECT id, name, revision, nodes_json, edges_json, created_at, updated_at
-        FROM story_canvases WHERE workspace_id = $1 AND project_id = $2 AND id = $3 FOR UPDATE`, keys);
+      `SELECT id, name, revision, is_public, nodes_json, edges_json, created_at, updated_at
+        FROM story_canvases WHERE workspace_id = $1 AND project_id = $2 AND id = $3 AND archived_at IS NULL FOR UPDATE`, keys);
     if (existing && existing.revision !== expected) throw new CanvasConflict(existing.revision);
     const nodes = existing ? parseJson<CanvasNode>(existing.nodes_json) : [];
     if (nodes.length >= MAX_CANVAS_NODES) throw new WritingError(400, `单画布最多 ${MAX_CANVAS_NODES} 个节点`);
@@ -349,7 +362,7 @@ export async function bindToCanvas(db: Database, actor: Identity, project: strin
       const { rows: [inserted] } = await client.query<CanvasRow>(
         `INSERT INTO story_canvases (workspace_id, project_id, id, name, revision, nodes_json, edges_json)
           VALUES ($1, $2, $3, $4, 1, $5::jsonb, '[]'::jsonb) ON CONFLICT DO NOTHING
-          RETURNING id, name, revision, nodes_json, edges_json, created_at, updated_at`,
+          RETURNING id, name, revision, is_public, nodes_json, edges_json, created_at, updated_at`,
         [...keys, '主画布', JSON.stringify(next)]);
       if (inserted) return toRecord(inserted);
       const { rows: [rival] } = await client.query<CanvasRow>(
@@ -359,7 +372,7 @@ export async function bindToCanvas(db: Database, actor: Identity, project: strin
     const { rows: [updated] } = await client.query<CanvasRow>(
       `UPDATE story_canvases SET nodes_json = $4::jsonb, revision = revision + 1, updated_at = now()
         WHERE workspace_id = $1 AND project_id = $2 AND id = $3 AND revision = $5
-        RETURNING id, name, revision, nodes_json, edges_json, created_at, updated_at`,
+        RETURNING id, name, revision, is_public, nodes_json, edges_json, created_at, updated_at`,
       [...keys, JSON.stringify(next), expected]);
     if (!updated) {
       const { rows: [rival] } = await client.query<CanvasRow>(
@@ -385,8 +398,8 @@ export async function adoptCanvasNode(db: Database, actor: Identity, project: st
   const keys = [actor.workspace_id, project, id];
   const saved = await db.transaction(async (client) => {
     const { rows: [existing] } = await client.query<CanvasRow>(
-      `SELECT id, name, revision, nodes_json, edges_json, created_at, updated_at
-        FROM story_canvases WHERE workspace_id = $1 AND project_id = $2 AND id = $3 FOR UPDATE`, keys);
+      `SELECT id, name, revision, is_public, nodes_json, edges_json, created_at, updated_at
+        FROM story_canvases WHERE workspace_id = $1 AND project_id = $2 AND id = $3 AND archived_at IS NULL FOR UPDATE`, keys);
     if (!existing) throw new WritingError(404, '画布不存在');
     if (existing.revision !== expected) throw new CanvasConflict(existing.revision);
     const nodes = parseJson<CanvasNode>(existing.nodes_json);
@@ -398,7 +411,7 @@ export async function adoptCanvasNode(db: Database, actor: Identity, project: st
     const { rows: [updated] } = await client.query<CanvasRow>(
       `UPDATE story_canvases SET nodes_json = $4::jsonb, revision = revision + 1, updated_at = now()
         WHERE workspace_id = $1 AND project_id = $2 AND id = $3 AND revision = $5
-        RETURNING id, name, revision, nodes_json, edges_json, created_at, updated_at`,
+        RETURNING id, name, revision, is_public, nodes_json, edges_json, created_at, updated_at`,
       [...keys, JSON.stringify(nodes), expected]);
     if (!updated) {
       const { rows: [rival] } = await client.query<CanvasRow>(

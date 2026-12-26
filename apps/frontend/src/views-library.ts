@@ -58,7 +58,7 @@ import { API } from './api.js';
     return html`<div class="creative-assets-page">
       <div class="assets-top-pills">${top.map(([k, label]) => `<a class="assets-pill${(k === 'images' && ['images', 'videos', 'audio', 'shortfilm', '3d'].includes(c[0])) || c[0] === k ? ' active' : ''}" href="#/assets/${k}">${esc(t(label))}</a>`).join('')}</div>
       <div class="assets-subbar"><div class="assets-subtabs">${sub.map(([k, label]) => `<a class="assets-subtab${c[0] === k ? ' active' : ''}" href="#/assets/${k}">${esc(t(label))}</a>`).join('')}</div>
-        <div class="row"><input class="search" id="assetSearch" placeholder="搜索资产…"><button class="btn btn-ghost btn-sm" data-action="toast" data-value="已开启批量选择（mock）">Batch Actions</button></div></div>
+        <div class="row"><input class="search" id="assetSearch" placeholder="搜索资产…"><a class="btn btn-ghost btn-sm" href="#/studio/episodes" title="批量选择与批量生成位于分集工作台">Batch Actions</a></div></div>
       ${c[0] === 'audio' ? html`<div class="notice-bar info">Your creations will appear here · 当前展示 mock 配音与音效示例</div>` : ''}
       ${groups.map(([date, count], gi) => html`<div class="asset-date-group"><div class="asset-date">${date}</div>
         <div class="asset-tiles">${Array.from({ length: count }, (_, i) => {
@@ -88,15 +88,17 @@ import { API } from './api.js';
     const m = M();
     return html`<div class="page">${pt(t('模板库'), t('把可复用的风格、角色设定与叙事结构沉淀为团队模板'), html`<a class="btn btn-ghost btn-sm" href="#/template-hub">Remix 与审核</a><button class="btn btn-primary btn-sm" data-action="toast" data-value="已打开保存为模板表单（mock）">+ 保存为模板</button>`)}
       <div class="grid-2">${m.templates.map((t) => html`<article class="card card-pad"><div class="row"><h3 style="font-size:15px">${esc(t.name)}</h3>${badge(t.tag, 'accent')}</div>
-        <p class="muted small" style="margin:8px 0 14px">${esc(t.desc)}</p><div class="row"><span class="small muted">被使用 <b class="num">${t.uses}</b> 次</span><button class="btn btn-ghost btn-sm" style="margin-left:auto" data-action="toast" data-value="已套用模板「${esc(t.name)}」（mock）">套用模板</button></div></article>`).join('')}</div></div>`;
+        <p class="muted small" style="margin:8px 0 14px">${esc(t.desc)}</p><div class="row"><span class="small muted">被使用 <b class="num">${t.uses}</b> 次</span><button class="btn btn-ghost btn-sm" style="margin-left:auto" data-action="wf-remix" data-value="${esc(t.id)}">套用模板</button></div></article>`).join('')}</div>
+      ${m.templates.length ? '' : html`<div class="empty-state"><p>当前项目暂无模板记录</p></div>`}</div>`;
   }
 
   /* ============ 技能详情独立页（对应 deep-skill-detail） ============ */
   function renderSkillPage(id: string) {
     const m = M(), x = m.skills.find((k) => k.id === id) || m.skills[0];
-    return html`<div class="page">${pt(x.name, `${x.category} · ${x.tag}`, html`<a class="btn btn-ghost btn-sm" href="#/skills">← 返回技能墙</a><button class="btn btn-primary btn-sm" data-action="toast" data-value="已生成待审草稿（mock）">生成待审草稿</button>`)}
+    if (!x) return html`<div class="page">${pt('技能详情', '暂无技能记录', html`<a class="btn btn-ghost btn-sm" href="#/skills">← 返回技能墙</a>`)}<div class="empty-state"><p>当前工作区技能目录为空</p></div></div>`;
+    return html`<div class="page">${pt(x.name, `${x.category} · ${x.tag}`, html`<a class="btn btn-ghost btn-sm" href="#/skills">← 返回技能墙</a><button class="btn btn-primary btn-sm" data-action="skill-review-submit" data-value="${esc(x.name)}">生成待审草稿</button>`)}
       <div class="skill-detail-hero"><div class="art">${art(x.id, 'wide')}</div><div class="scrim"></div><span class="badge badge-accent" style="position:absolute;left:18px;bottom:18px">${esc(x.tag)}</span></div>
-      <div class="row wrap" style="margin:16px 0">${['Seedance 2.0', 'Seedance 2.5', x.category].map((t) => html`<span class="chip">${esc(t)}</span>`).join('')}</div>
+      <div class="row wrap" style="margin:16px 0">${[x.category, x.tag].filter((v, i, a) => v && a.indexOf(v) === i).map((t) => html`<span class="chip">${esc(t)}</span>`).join('')}</div>
       <div class="grid-3">
         <div class="card card-pad"><h3 style="font-size:14px;margin-bottom:8px">Introduction</h3><p class="muted small">${esc(x.desc)}</p></div>
         <div class="card card-pad"><h3 style="font-size:14px;margin-bottom:8px">Use Cases</h3><p class="muted small">${esc(x.desc)} 适用于剧本拆镜、待审草稿生成与分集制作前的风格统一。</p></div>
@@ -111,10 +113,10 @@ import { API } from './api.js';
     return html`<div class="page">${pt(t('New Skill'), t('创建自由技能或导入已有 SKILL.md'), html`<a class="btn btn-ghost btn-sm" href="#/skills">← 返回技能墙</a>`)}
       <div class="grid-2">
         <div class="card card-pad"><span class="badge badge-accent">方式一</span><h3 style="font-size:16px;margin:10px 0">Create a New Skill</h3><p class="muted small">Create a Skill freely by chatting with Agent</p>
-          <form class="fields" data-action="assistant" style="margin-top:14px"><label>技能名称<input placeholder="例如：反转短剧开场设计" required></label><label>描述与输入要求<textarea rows="3" placeholder="描述触发条件、视觉风格与输出格式"></textarea></label><button class="btn btn-primary btn-sm" type="submit">与 Agent 创建</button></form></div>
+          <form class="fields" data-action="skill-create-submit" style="margin-top:14px"><label>技能名称<input name="skillName" placeholder="例如：反转短剧开场设计" required></label><label>描述与输入要求<textarea name="skillDesc" rows="3" placeholder="描述触发条件、视觉风格与输出格式"></textarea></label><button class="btn btn-primary btn-sm" type="submit">创建技能（进入待审列表）</button></form></div>
         <div class="card card-pad"><span class="badge">方式二</span><h3 style="font-size:16px;margin:10px 0">Import Existing Skill</h3><p class="muted small">Upload a SKILL.md file or Skill folder</p>
           <div class="creator-drop" style="margin-top:14px"><label class="btn btn-ghost btn-sm">↑ 选择 SKILL.md 或文件夹<input type="file" accept=".md,.zip" hidden></label><p class="muted small" style="margin-top:10px">导入后先进入待审列表，审核通过才出现在技能墙。</p></div>
-          <button class="btn btn-primary btn-sm" style="margin-top:12px" data-action="toast" data-value="已导入 SKILL.md 至待审列表（mock）">导入技能</button></div>
+          <button class="btn btn-primary btn-sm" style="margin-top:12px" data-action="skill-review-submit" data-value="导入的 SKILL.md 技能">导入技能（进入待审列表）</button></div>
       </div></div>`;
   }
 
@@ -123,10 +125,10 @@ import { API } from './api.js';
     const m = M(), nodes = S().canvasNodes || [];
     return html`<div class="canvas-page">
       <div class="canvas-side"><div class="canvas-side-head"><a class="back" href="#/canvas">←</a><span class="pname">${esc(m.activeProject.name)}</span></div>
-        <button class="canvas-create-btn" data-action="toast" data-value="已新建画布项目（mock）">Create New Project</button>
+        <a class="canvas-create-btn" href="#/canvas">Create New Project</a>
         <div class="canvas-elements-head"><span>Canvas Elements ▾</span><span>All ▾</span><span>⌕</span></div>
         <div class="canvas-elements-list">${['Character Four Views', 'Reference to generate video', 'Voice clone', 'Image', 'Video', 'Audio'].map((x) => html`<div class="canvas-elem"><span class="canvas-elem-dot"></span>${esc(x)}</div>`).join('')}</div>
-        <div class="canvas-side-foot"><button class="btn btn-quiet btn-sm" style="width:100%" data-action="toast" data-value="已打开聊天面板（mock）">▭ New Chat</button><p class="muted small">Each Skill starts a new chat</p></div></div>
+        <div class="canvas-side-foot"><a class="btn btn-quiet btn-sm" style="width:100%" href="#/canvas/project/${esc(id)}">▭ 打开真实画布</a><p class="muted small">Editing runs on the infinite canvas</p></div></div>
       <div class="canvas-surface" id="canvasSurface" title="双击空白处创建节点">
         <div class="canvas-center"${nodes.length ? ' hidden' : ''}><p class="small muted">✦ Double-click canvas to freely create nodes</p>
           <div class="canvas-quick"><button class="quick-node q-purple" data-action="quick-node" data-value="Character Four Views">◎ Character Four Views</button>
@@ -134,9 +136,9 @@ import { API } from './api.js';
             <button class="quick-node q-orange" data-action="quick-node" data-value="Voice clone">♫ Voice clone</button></div>
           <p class="muted small" style="margin-top:14px">Press enter or space to select a node · arrow keys to move · delete to remove</p></div>
         ${nodes.map((n) => `<div class="canvas-node" style="left:${n.x}px;top:${n.y}px"><div class="art">${art(n.title, 'wide')}</div><div class="scrim"></div><span>${esc(n.title)}</span></div>`).join('')}
-        <div class="canvas-tool-left"><button data-action="toast" data-value="网格视图">▦</button><button data-action="toast" data-value="自动布局">▥</button><button data-action="toast" data-value="设置">⚙</button><span class="num">60%</span></div>
-        <div class="canvas-tool-center"><button class="primary" data-action="quick-node" data-value="新节点">+</button><button data-action="reset">↺</button><button data-action="assistant-open">▭</button><button data-action="toast" data-value="Shuffle 推荐技能">⤨</button></div></div>
-      <div class="canvas-top-right"><button class="btn btn-ghost btn-sm" data-action="toast" data-value="分享链接已复制">↗ Share</button><button class="btn btn-primary btn-sm" data-action="quote-modal">✦ Agent</button></div>
+        <div class="canvas-tool-left"><a href="#/canvas/project/${esc(id)}" title="网格与布局工具位于真实画布">▦</a><a href="#/canvas/project/${esc(id)}" title="自动布局位于真实画布">▥</a><span class="num">60%</span></div>
+        <div class="canvas-tool-center"><button class="primary" data-action="quick-node" data-value="新节点">+</button><button data-action="reset">↺</button><button data-action="assistant-open">▭</button></div></div>
+      <div class="canvas-top-right"><button class="btn btn-ghost btn-sm" data-action="canvas-share">↗ Share</button><a class="btn btn-primary btn-sm" href="#/canvas/project/${esc(id)}">✦ 打开画布</a></div>
     </div>`;
   }
 
@@ -203,7 +205,7 @@ import { API } from './api.js';
         html`<button class="btn btn-ghost btn-sm" data-action="impact-modal">变更影响列表</button><button class="btn btn-ghost btn-sm" data-action="sync-all-modal">自动同步全部 · ${S().autoSyncAll ? 'ON' : 'OFF（默认）'}</button><button class="btn btn-quiet btn-sm" data-action="conflict-modal">冲突处理</button>`)}
         <div class="notice-bar">自动同步全部默认关闭并需二次确认；仅标记 needsUpdate，不覆盖既有结果、不触发供应商调用、不扣费。已标记局部更新 ${done} 项 · 另存草稿 ${drafts} 份 · 当前任务 ${M().tasks.length} 个 · 积分 ${credits().toLocaleString()}。</div>
         <div class="list">${m.revisions.map((r) => html`<div class="list-item"><span class="rev">${esc(r.id)}</span><div class="grow"><div class="t">${esc(r.label)} · ${esc(r.text.slice(0, 48))}…</div><div class="d">${r.time}</div></div>${badge(r.label, r.state === 'accepted' ? 'success' : r.state === 'current' ? 'accent' : 'warn')}<button class="btn btn-quiet btn-sm" data-action="revision-read" data-value="${esc(r.id)}">历史回读</button></div>`).join('')}
-        <div class="list-item"><span class="rev">ASSET</span><div class="grow"><div class="t">角色「林歌」新增 v2 候选</div><div class="d">影响 12 处镜头引用 · 既有镜头引用 v1 不变</div></div>${badge('needsUpdate', 'warn')}<button class="btn btn-quiet btn-sm" data-action="asset-detail" data-value="e-linge">查看版本</button></div></div>${apiList}</div>`;
+        <div class="list-item"><span class="rev">ASSET</span><div class="grow"><div class="t">资产版本候选示例</div><div class="d">影响 12 处镜头引用 · 既有镜头引用 v1 不变</div></div>${badge('needsUpdate', 'warn')}${m.entities[0] ? html`<button class="btn btn-quiet btn-sm" data-action="asset-detail" data-value="${esc(m.entities[0].id)}">查看版本</button>` : ''}</div></div>${apiList}</div>`;
     }
     if (kind === 'generate') {
       return html`<div class="page proj-sub">${projHead(kind)}${pt(t('批量生成与任务'), t('确认报价与预算原子性后才创建任务，重复确认返回同一批次'))}
@@ -212,8 +214,21 @@ import { API } from './api.js';
         <div class="list">${m.tasks.map((t) => html`<div class="list-item"><div class="grow"><div class="t">${esc(t.label)} · 第 ${t.episode} 集 镜头 ${t.shot}</div><div class="d">${esc(t.model)} · ${t.time} · ${t.percent}%</div></div><span class="badge ${t.status === 'succeeded' ? 'badge-success' : t.status === 'running' ? 'badge-accent' : t.status === 'failed' ? 'badge-danger' : 'badge-warn'}">${esc(t.status)}</span></div>`).join('')}</div></div>`;
     }
     if (kind === 'prompt') {
+      const registry = API.mediaModels;
+      const profiles = registry?.profiles || [];
+      const isOwner = registry?.canManage === true;
+      const modalities: Record<string, string> = { image: '图像', video: '视频', audio: '音频' };
+      const registryRows = profiles.map((p) => `<div class="list-item"><div class="grow"><div class="t">${esc(p.display_name)}${p.is_default && p.status === 'enabled' ? ' <span class="chip">默认</span>' : ''}${p.status !== 'enabled' ? ' <span class="badge badge-warn">已停用</span>' : ''}</div><div class="d">${modalities[p.modality] || p.modality} · ${esc(p.provider_model_id)} · v${p.version}</div></div>${isOwner ? `<span class="row wrap" style="gap:6px">
+          ${p.status === 'enabled' && !p.is_default ? `<button class="btn btn-quiet btn-sm" data-action="model-patch" data-value="${esc(p.id)}" data-op="default">设为默认</button>` : ''}
+          <button class="btn btn-quiet btn-sm" data-action="model-patch" data-value="${esc(p.id)}" data-op="toggle">${p.status === 'enabled' ? '停用' : '启用'}</button>
+          <button class="btn btn-ghost btn-sm" data-action="model-patch" data-value="${esc(p.id)}" data-op="archive">归档</button></span>` : ''}</div>`).join('');
+      const registryCard = API.enabled ? `<div class="card card-pad"><h3 style="font-size:14px;margin-bottom:10px">模型注册表</h3>
+        <div class="list">${registryRows || '<p class="muted small">还没有登记任何模型。登记后可在生成任务中选择模型；未登记时生成任务无法发起。</p>'}</div>
+        ${isOwner ? `<form class="fields" data-action="model-create-submit" style="margin-top:12px"><label>模型名称<input name="displayName" maxlength="120" placeholder="例如：演示视频模型" required></label><div class="row wrap"><label>媒体类型<select name="modality"><option value="video">视频</option><option value="image">图像</option><option value="audio">音频</option></select></label><label>供应商模型 ID<input name="providerModelId" maxlength="160" placeholder="提交给供应商的真实模型标识" required></label></div><label class="row" style="gap:8px;align-items:center"><input type="checkbox" name="isDefault" style="width:auto"> 设为该类型的默认模型</label><button class="btn btn-primary btn-sm" type="submit">登记模型</button></form>`
+          : '<p class="muted small" style="margin-top:8px">模型清单由全局模型管理员维护。</p>'}</div>` : '';
       return html`<div class="page proj-sub">${projHead(kind)}${pt(t('提示词与风格设定'), t('镜头提示词引用固定输入版本，避免重排后串镜'), html`<a class="btn btn-ghost btn-sm" href="#/prompt-lab">组合式提示词工作台 →</a>`)}
-        <div class="grid-2"><div class="card card-pad"><h3 style="font-size:14px;margin-bottom:10px">全局风格</h3><div class="fields"><label>视觉风格<input value="${esc(m.activeProject.style)}"></label><label>画幅<select><option>${esc(m.activeProject.ratio)}</option><option>9:16</option></select></label><label>模型基线<input value="Seedance 2.5 / Kling 2.1"></label></div><button class="btn btn-primary btn-sm" style="margin-top:12px" data-action="toast" data-value="风格设定已保存至草稿（mock）">保存草稿</button></div>
+        <div class="grid-2"><div class="card card-pad"><h3 style="font-size:14px;margin-bottom:10px">全局风格</h3><form class="fields" data-action="prompt-style-submit"><label>视觉风格<input name="visualStyle" value="${esc(m.activeProject.style)}" maxlength="200" required></label><label>画幅<select name="aspectRatio"><option${m.activeProject.ratio === '9:16' ? ' selected' : ''}>9:16</option><option${m.activeProject.ratio === '16:9' ? ' selected' : ''}>16:9</option><option${m.activeProject.ratio === '1:1' ? ' selected' : ''}>1:1</option></select></label><label>集数<input name="plannedEpisodes" type="number" min="1" max="99" value="${Math.max(1, m.activeProject.episodes || 1)}" required></label><button class="btn btn-primary btn-sm" style="margin-top:12px" type="submit">${API.enabled ? '保存到项目' : '保存草稿'}</button></form></div>
+        ${registryCard}
         <div class="card card-pad"><h3 style="font-size:14px;margin-bottom:10px">第 1 集镜头提示词</h3><div class="list">${m.shots.map((s) => html`<div class="list-item"><div class="grow"><div class="t">${esc(s.title)} · ${esc(s.framing)}</div><div class="d">${esc(s.prompt)}</div></div><span class="chip">${s.seconds}s</span></div>`).join('')}</div></div></div></div>`;
     }
     return html`<div class="page">${pt(t('界面索引'), t('所有界面均可通过左侧导航、顶栏菜单或本页直达'))}

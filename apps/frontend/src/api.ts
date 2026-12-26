@@ -18,6 +18,8 @@ export interface QuoteInput {
   count: number;
   kind?: string;
   scope?: string;
+  /** 模型 profile id（报价弹窗中选择）；空 = 项目设置/注册表默认 */
+  model?: string;
 }
 
 export interface QuoteBody {
@@ -38,6 +40,7 @@ export interface QuoteResult extends ApiResult {
 export class ApiClient {
   enabled: boolean;
   connected = false;
+  userEmail = '';
   connecting = false;
   private connectPromise?: Promise<boolean>;
   error = '';
@@ -46,8 +49,13 @@ export class ApiClient {
   board: string;
   projects: Project[] = [];
   snapshot: Record<string, any> = {};
+  /** 模型注册表：可选模型（按模态）与各模态默认模型；一次生成只请求一个模型 */
+  mediaModels: { profiles: Array<{ id: string; key: string; display_name: string; description: string | null; modality: string; status: string; is_default: boolean; provider_model_id: string; version: number }>; canManage: boolean; defaults: { image: string | null; video: string | null; audio: string | null } } | null = null;
   log: ApiLogEntry[] = [];
   bookId: string;
+  /** F07-05/06/13/16：当前画布运行历史与 Agent 提案 */
+  canvasRuns: any[] = [];
+  canvasProposals: any[] = [];
 
   constructor() {
     const params = new URLSearchParams(location.search);
@@ -144,6 +152,11 @@ export class ApiClient {
       ['books', 'GET', '/api/books'],
       ['media', 'GET', this.projectPath('/media')],
       ['production', 'GET', this.projectPath('/production')],
+      ['tasks', 'GET', this.projectPath('/studio/tasks')],
+      ['revisions', 'GET', root('history')],
+      ['catalog', 'GET', `/api/catalog${this.projectId ? `?project=${encodeURIComponent(this.projectId)}` : ''}`],
+      ['team', 'GET', '/api/team'],
+      ['activity', 'GET', '/api/workspace/activity'],
       ...(this.bookId ? [['bookDetail', 'GET', `/api/books/${encodeURIComponent(this.bookId)}`]] as Array<[string, string, string]> : []),
       ...(c.episode ? [
         ['episodeBoards', 'GET', this.projectPath(`/production/episodes/${encodeURIComponent(c.episode)}`)],
@@ -174,6 +187,8 @@ export class ApiClient {
       if (list.status === 401) { this.error = '未登录：请先访问 /login'; return false; }
       if (!list.ok) { this.error = this.message(list, '项目列表读取失败'); return false; }
       this.projects = (list.data && list.data.items) || [];
+      const models = await this.call('GET', '/api/media/models');
+      this.mediaModels = models.ok ? models.data : null;
       if (this.projectId && !this.projects.some((p: any) => String(p.id) === this.projectId)) this.projectId = '';
       if (!this.projectId) this.projectId = (this.projects[0] && this.projects[0].id) || '';
       if (!this.projectId) { this.connected = true; this.apply(); return true; }
@@ -196,8 +211,8 @@ export class ApiClient {
   }
 
   /** 新建项目（带剧本时走导入接口）并切换到新项目快照 */
-  async createProject(input: { name: string; script?: string; aspectRatio?: string; plannedEpisodes?: number }): Promise<ApiResult> {
-    const settings = { name: input.name, ratio: input.aspectRatio, episodes: input.plannedEpisodes };
+  async createProject(input: { name: string; script?: string; style?: string; aspectRatio?: string; plannedEpisodes?: number }): Promise<ApiResult> {
+    const settings = { name: input.name, style: input.style, ratio: input.aspectRatio, episodes: input.plannedEpisodes };
     const result = input.script
       ? await this.call('POST', '/api/projects/import-script', { ...settings, body: input.script })
       : await this.call('POST', '/api/projects', settings);
@@ -229,14 +244,68 @@ export class ApiClient {
       MOCK.scriptScenes = [];
       MOCK.shots = [];
       MOCK.exports = [];
+      MOCK.skills = [];
+      MOCK.skillCategories = ['All'];
+      MOCK.showWorks = [];
+      MOCK.team = [];
+      MOCK.revisions = [];
+      MOCK.templates = [];
     }
     const r = s.readiness;
-    if (r) {
-      MOCK.credits = r.credits;
-      MOCK.tasks = Array.from({ length: Math.max(0, Number(r.tasks) || 0) }, (_, i) => ({
-        id: 'live-job-' + i, label: `服务端生成任务 #${i + 1}`, episode: 1, shot: 1,
-        status: 'running', percent: 12, time: '来自 /api', model: 'agnes-video-2.5-flash',
+    if (r) MOCK.credits = r.credits;
+    /* 真实生成/导出任务：不再用 readiness.tasks 数量伪造任务条目 */
+    if (s.tasks && Array.isArray(s.tasks.tasks)) {
+      MOCK.tasks = s.tasks.tasks.map((t: any) => ({
+        id: t.id, label: t.label, episode: Number(t.number) || 1, shot: 0,
+        status: t.status, percent: t.status === 'succeeded' ? 100 : t.status === 'failed' ? 0 : 60,
+        time: t.source === 'timeline' ? '导出任务' : '生成任务', model: t.model || (t.source === 'timeline' ? '成片导出' : '默认模型'),
       }));
+    }
+    /* 业务示例目录：技能、分类与社区作品均来自 /api/catalog 的数据库记录 */
+    const cat = s.catalog;
+    if (cat) {
+      MOCK.skillCategories = ['All', ...(cat.skillCategories || [])];
+      MOCK.skills = (cat.skills || []).map((x: any) => ({
+        id: x.id, name: x.name, category: x.category, desc: x.description || '',
+        tag: x.tag, featured: Boolean(x.featured), favorite: Boolean(x.favorite),
+      }));
+      MOCK.showWorks = (cat.showWorks || []).map((x: any) => ({
+        id: x.id, tab: x.tab, title: x.title, seed: x.seed, h: Number(x.height ?? x.h) || 150,
+        span: Number(x.span) || 1, synopsis: x.synopsis || '', status: x.status || 'published',
+        created_at: x.created_at,
+      }));
+    }
+    /* 模板库：来自项目真实的 story_templates 记录 */
+    if (Array.isArray(s.templates && s.templates.items) && s.templates.items.length) {
+      const tagLabel: Record<string, string> = { style: '风格模板', character: '资产模板', structure: '叙事模板', prompt: '提示词模板' };
+      MOCK.templates = s.templates.items.map((x: any) => ({
+        id: x.id, name: x.name,
+        desc: (x.content_json && (x.content_json.description || x.content_json.text)) || '',
+        uses: Number(x.remix_count) || 0, tag: (x.content_json && x.content_json.tag) || tagLabel[x.kind] || '项目模板',
+      }));
+    }
+    /* 团队成员与最近活动：来自 /api/team 与 /api/workspace/activity */
+    if (s.team) {
+      const roleLabel: Record<string, string> = { owner: '所有者', editor: '编辑', reviewer: '审核员', viewer: '查看者' };
+      const rows: any[] = [];
+      const members = Array.isArray(s.team.members) ? s.team.members : [];
+      for (const m of members) rows.push({
+        name: String(m.email || '').split('@')[0] || m.email,
+        email: m.email, role: roleLabel[m.role] || m.role, status: m.active ? '在线' : '离线',
+      });
+      if (s.team.role && !rows.length) rows.push({
+        name: '当前成员', email: s.team.workspace || '', role: roleLabel[s.team.role] || s.team.role, status: '在线',
+      });
+      MOCK.team = rows;
+    }
+    /* 历史修订：来自 /workflow/history，只读回读真实脚本修订 */
+    if (s.revisions) {
+      const script = s.revisions.script;
+      MOCK.revisions = script ? [{
+        id: script.id, label: script.state === 'current' ? '当前稿件' : '历史修订',
+        state: script.state, time: script.created_at ? String(script.created_at).slice(0, 19).replace('T', ' ') : '',
+        text: script.body || '',
+      }] : [];
     }
     /* 项目、剧集、实体与镜头：把真实项目数据映射到视图字段，避免 LIVE 下仍显示 mock 故事 */
     if (this.projects.length) {
@@ -250,10 +319,15 @@ export class ApiClient {
       }));
       const current = MOCK.projects.find((p) => p.id === this.projectId) || MOCK.projects[0];
       const base = MOCK.activeProject;
+      const facts = Array.isArray(s.bible && s.bible.items) ? s.bible.items : [];
+      const tone = facts.find((f: any) => f.category === 'tone') || facts[0];
+      const epTitles = Array.isArray(s.production && s.production.episodes)
+        ? s.production.episodes.map((e: any) => e.title).filter(Boolean).join('；') : '';
       Object.assign(base, current, {
         id: current.id, name: current.name,
-        storyType: base.storyType, audience: base.audience,
-        synopsis: '项目简介由剧本与 Story Bible 维护。', outline: '分集大纲由剧集与剧本修订维护。',
+        storyType: current.kind, audience: tone ? `Story Bible · ${tone.category}` : '由 Story Bible 维护',
+        synopsis: tone ? tone.statement : '项目简介由剧本与 Story Bible 维护。',
+        outline: epTitles ? `已登记剧集：${epTitles}` : '分集大纲由剧集与剧本修订维护。',
         scriptCompleted: Boolean(s.context && s.context.scriptRevision),
         needsUpdate: Array.isArray(s.impacts && s.impacts.items) && s.impacts.items.some((x: any) => x.state === 'needs_update' || x.state === 'open'),
         scriptRevision: s.context?.scriptRevision || '',
@@ -308,7 +382,7 @@ export class ApiClient {
     }
     if (s.exports && Array.isArray(s.exports.items)) {
       MOCK.exports = s.exports.items.map((x: any) => ({
-        id: x.export_id, episode: 1, title: `${x.status} · ${x.mode}`,
+        id: x.export_id, episode: Number(x.number) || 1, epId: x.episode_id || '', title: `${x.status} · ${x.mode}`,
         width: x.mode === 'final' ? 720 : 360, height: x.mode === 'final' ? 1280 : 640,
         time: x.created_at ? String(x.created_at).slice(0, 19).replace('T', ' ') : '来自 /api',
         version: x.script_revision || x.config_baseline || '固定输入版本',
@@ -369,6 +443,11 @@ export class ApiClient {
       production: s.production || null,
       episodeBoards: s.episodeBoards || null,
       timeline: s.timeline || null,
+      tasks: (s.tasks && s.tasks.tasks) || [],
+      revisions: s.revisions || null,
+      catalog: s.catalog || null,
+      team: s.team || null,
+      activity: (s.activity && s.activity.items) || [],
     };
   }
 
@@ -393,7 +472,8 @@ export class ApiClient {
       const body: QuoteBody = {
         episode: c.episode, board: c.board, kinds,
         shots: Array.from({ length: n }, (_, i) => i),
-        model: 'agnes-video-2.5-flash', unitCredits: 16,
+        /* 空 = 服务端按「用户选择 → 项目覆盖 → 注册表默认」解析；不得伪造模型名 */
+        model: input.model || '', unitCredits: 16,
       };
       const result = await this.call('POST', this.endpoint('quotes/preview'), body);
       if (result.ok) return { ...result, body, preview: result.data };
@@ -476,6 +556,89 @@ export class ApiClient {
   }
   async callMcp(tool: string, method: string): Promise<ApiResult> { return this.call('POST', this.endpoint('mcp/call'), { tool, method }); }
 
+  /* ============ 业务示例目录（数据库记录）：技能收藏与作品投稿 ============ */
+  async refreshCatalog(): Promise<ApiResult> {
+    const result = await this.call('GET', `/api/catalog${this.projectId ? `?project=${encodeURIComponent(this.projectId)}` : ''}`);
+    if (result.ok) { this.snapshot.catalog = result.data; this.apply(); }
+    return result;
+  }
+
+  async toggleSkillFavorite(id: string): Promise<ApiResult> {
+    const result = await this.call('POST', `/api/catalog/skills/${encodeURIComponent(id)}/favorite`, {});
+    if (result.ok) await this.refreshCatalog();
+    return result;
+  }
+
+  async decideCatalogSkill(id: string, decision: 'approved' | 'rejected'): Promise<ApiResult> {
+    return this.call('POST', `/api/catalog/skill-reviews/${encodeURIComponent(id)}/decision`, { decision });
+  }
+
+  async submitShowcase(input: { workTitle: string; episode?: string; synopsis?: string; scriptDescription?: string; publish?: boolean; projectId?: string; episodeId?: string; exportId?: string }): Promise<ApiResult> {
+    const result = await this.call('POST', '/api/catalog/submissions', input);
+    if (result.ok) await this.refreshCatalog();
+    return result;
+  }
+  /* 积分商品与订阅：真实订单 + 流水入账（模拟支付通道，余额严格对账） */
+  async purchaseCredits(packageId: string): Promise<ApiResult> {
+    const result = await this.call('POST', '/api/catalog/credits/purchase', { packageId });
+    if (result.ok) { await this.refreshCatalog(); this.apply(); }
+    return result;
+  }
+  async subscribePlan(packageId: string): Promise<ApiResult> {
+    const result = await this.call('POST', '/api/catalog/subscriptions', { packageId });
+    if (result.ok) { await this.refreshCatalog(); this.apply(); }
+    return result;
+  }
+  async submitCatalogSkill(input: { name: string; category: string; description?: string; tag?: string }): Promise<ApiResult> {
+    const result = await this.call('POST', '/api/catalog/skills', input);
+    if (result.ok) await this.refreshCatalog();
+    return result;
+  }
+  async changeEmail(currentPassword: string, email: string): Promise<ApiResult> {
+    return this.call('POST', '/api/account/email', { currentPassword, email });
+  }
+  /* 制作链路写操作：剧集 / 实体 / 镜头结构与场次草稿 */
+  async createEpisode(title: string): Promise<ApiResult> {
+    const result = await this.call('POST', this.projectPath('/production/episodes'), { title });
+    if (result.ok) await this.refresh();
+    return result;
+  }
+  async addEntity(kind: string, name: string, description: string): Promise<ApiResult> {
+    const result = await this.call('POST', this.projectPath('/production/entities'), { kind, name, description });
+    if (result.ok) await this.refresh();
+    return result;
+  }
+  async shotStructure(episode: string, parent: string, action: 'add' | 'up' | 'down' | 'remove', shot?: number): Promise<ApiResult> {
+    const result = await this.call('POST', this.projectPath(`/production/episodes/${encodeURIComponent(episode)}/shot-structure`),
+      { action, parent, ...(shot === undefined ? {} : { shot }) });
+    if (result.ok) await this.refresh();
+    return result;
+  }
+  async saveSceneDraft(episode: string, kind: string, body: string): Promise<ApiResult> {
+    const result = await this.call('POST', this.projectPath('/writing/drafts'), { kind, body, episode });
+    if (result.ok) await this.refresh();
+    return result;
+  }
+  /* 媒体任务操作与团队邀请 */
+  async mediaJobAction(job: string, intent: 'retry' | 'cancel' | 'reconcile'): Promise<ApiResult> {
+    return this.call('POST', this.projectPath(`/media/jobs/${encodeURIComponent(job)}`), { intent });
+  }
+  async teamInvite(email: string, role: string): Promise<ApiResult> {
+    const result = await this.call('POST', '/api/team/members', { email, role, active: 'true' });
+    if (result.ok) await this.refreshTeam();
+    return result;
+  }
+  async refreshTeam(): Promise<ApiResult> {
+    const result = await this.call('GET', '/api/team');
+    if (result.ok) {
+      const data = result.data || {};
+      const rows = (data.members || []).map((x: any) => ({ name: x.email, email: x.email, role: x.role, status: x.active ? '已激活' : '已停用' }));
+      if (rows.length) { M().team = rows; }
+      if (data.me) { this.userEmail = String(data.me); }
+    }
+    return result;
+  }
+
   /* ============ 批次 C：无限画布 DAG 持久化 ============ */
   async loadCanvas(id = 'main'): Promise<ApiResult> {
     const result = await this.call('GET', this.endpoint(`canvas/${encodeURIComponent(id)}`));
@@ -506,7 +669,33 @@ export class ApiClient {
   }
 
   async renameCanvas(id: string, name: string): Promise<ApiResult> {
-    return this.call('PATCH', this.endpoint(`canvas/${encodeURIComponent(id)}`), { name });
+    return this.updateCanvasMeta(id, { name });
+  }
+
+  /** 画布元信息 PATCH：名称与公开状态可独立更新（公开状态持久化到 story_canvases.is_public） */
+  async updateCanvasMeta(id: string, patch: { name?: string; isPublic?: boolean }): Promise<ApiResult> {
+    const result = await this.call('PATCH', this.endpoint(`canvas/${encodeURIComponent(id)}`), patch);
+    if (result.ok) await this.refreshCanvases();
+    return result;
+  }
+
+  /** 项目设置 PATCH：视觉风格 / 画幅 / 分集数量（PATCH /api/projects/:id） */
+  async updateProjectSettings(id: string, patch: { visualStyle?: string; aspectRatio?: string; plannedEpisodes?: number }): Promise<ApiResult> {
+    return this.call('PATCH', `/api/projects/${encodeURIComponent(id)}`, patch);
+  }
+
+  /* 模型注册表管理（服务端限 owner）：登记 / 停用启用换版本切默认 / 归档 */
+  async createMediaModel(input: { key: string; displayName: string; modality: string; providerModelId: string; isDefault?: boolean }): Promise<ApiResult> {
+    return this.call('POST', '/api/media/models', input);
+  }
+
+  async patchMediaModel(id: string, patch: { status?: string; displayName?: string; providerModelId?: string; isDefault?: boolean }): Promise<ApiResult> {
+    return this.call('PATCH', `/api/media/models/${encodeURIComponent(id)}`, patch);
+  }
+
+  async refreshMediaModels(): Promise<void> {
+    const models = await this.call('GET', '/api/media/models');
+    this.mediaModels = models.ok ? models.data : this.mediaModels;
   }
 
   async deleteCanvas(id: string): Promise<ApiResult> {
@@ -534,6 +723,57 @@ export class ApiClient {
     if (result.ok) {
       this.snapshot.canvas = result.data;
       await this.refreshCanvases();
+    }
+    return result;
+  }
+
+  /* ============ F07-05/06/13/16：节点级运行、Take 历史与 Agent 提案 ============ */
+  async loadCanvasRuns(canvasId: string, node?: string): Promise<ApiResult> {
+    const q = node ? `?node=${encodeURIComponent(node)}` : '';
+    const result = await this.call('GET', this.endpoint(`canvas/${encodeURIComponent(canvasId)}/runs${q}`));
+    if (result.ok) this.canvasRuns = (result.data && result.data.items) || [];
+    return result;
+  }
+
+  async runCanvasNodes(canvasId: string, expectedRevision: number,
+    opts: { node?: string; mode?: 'node' | 'workflow' } = {}): Promise<ApiResult> {
+    return this.call('POST', this.endpoint(`canvas/${encodeURIComponent(canvasId)}/runs`), {
+      expectedRevision, node: opts.node, mode: opts.mode || 'node',
+    });
+  }
+
+  async selectCanvasTake(canvasId: string, expectedRevision: number, node: string, runId: string): Promise<ApiResult> {
+    const result = await this.call('POST', this.endpoint(`canvas/${encodeURIComponent(canvasId)}/takes/select`), {
+      expectedRevision, node, runId,
+    });
+    if (result.ok) {
+      this.snapshot.canvas = result.data?.canvas || result.data;
+      await this.refreshCanvases();
+    }
+    return result;
+  }
+
+  async loadCanvasProposals(canvasId: string): Promise<ApiResult> {
+    const result = await this.call('GET', this.endpoint(`canvas/${encodeURIComponent(canvasId)}/proposals`));
+    if (result.ok) this.canvasProposals = (result.data && result.data.items) || [];
+    return result;
+  }
+
+  async createCanvasProposal(canvasId: string, expectedRevision: number, goal: string, steps: unknown[]): Promise<ApiResult> {
+    const result = await this.call('POST', this.endpoint(`canvas/${encodeURIComponent(canvasId)}/proposals`), {
+      expectedRevision, goal, steps,
+    });
+    if (result.ok) await this.loadCanvasProposals(canvasId);
+    return result;
+  }
+
+  async decideCanvasProposal(canvasId: string, proposalId: string, decision: 'approved' | 'rejected'): Promise<ApiResult> {
+    const result = await this.call('POST',
+      this.endpoint(`canvas/${encodeURIComponent(canvasId)}/proposals/${encodeURIComponent(proposalId)}/decision`),
+      { decision });
+    if (result.ok) {
+      if (result.data?.canvas) this.snapshot.canvas = result.data.canvas;
+      await Promise.all([this.refreshCanvases(), this.loadCanvasProposals(canvasId)]);
     }
     return result;
   }

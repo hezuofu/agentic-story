@@ -13,6 +13,7 @@ import { createApp } from '../backend/src/app.js';
 import { verifyRestoredMedia } from '../backend/src/backup.js';
 import { embeddedDatabase, migrate } from '../backend/src/db.js';
 import { runMediaJob } from '../backend/src/media.js';
+import { createModelProfile } from '../backend/src/model-registry.js';
 import { ProviderRejected, type MediaProvider } from '../backend/src/media-provider.js';
 import { LocalMediaStore } from '../backend/src/media-store.js';
 import { configuredMediaStore, migrateLocalMedia, S3MediaStore } from '../backend/src/media-store-s3.js';
@@ -35,7 +36,7 @@ test('reviews episode scripts and shot candidates, then exports a playable MP4',
     '-frames:v', '1', '-threads', '1', '-f', 'image2pipe', '-c:v', 'png', 'pipe:1'], { encoding: 'buffer', windowsHide: true });
   let calls = 0;
   const provider: MediaProvider = {
-    id: 'browser-fixture', models: { image: 'fixture' }, referenceKinds: ['image'],
+    id: 'browser-fixture', referenceKinds: ['image'],
     async submit(_kind, _model, _prompt, _key, input) {
       expect(input?.references).toHaveLength(1);
       if (++calls === 1) throw new ProviderRejected('fixture retry');
@@ -48,6 +49,8 @@ test('reviews episode scripts and shot candidates, then exports a playable MP4',
     await once(server, 'listening');
     origin.port = String((server.address() as AddressInfo).port);
     await migrate(db);
+    /* 模型注册表登记 fixture 图像模型并设为默认（表即真值） */
+    await createModelProfile(db, { key: 'fixture-image', displayName: 'Fixture 图像模型', modality: 'image', providerModelId: 'fixture', isDefault: true });
     const workspace = await provisionAccount(db, 'director@example.test', 'fixture-password');
     await page.goto(`${origin.origin}/login`);
     await page.getByLabel('邮箱').fill('director@example.test');

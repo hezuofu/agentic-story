@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Identity } from './accounts.js';
 import type { Database, Queries } from './db.js';
+import { decideSkillVersion, submitSkill as createSkillSubmission } from './business-catalog.js';
 import { auditWriting, writingText, WritingError } from './writing.js';
 
 const scope = (actor: Identity, project: string) => [actor.workspace_id, project];
@@ -133,21 +134,16 @@ export async function skillReviews(db: Queries, actor: Identity, project: string
 }
 
 export async function submitSkill(db: Database, actor: Identity, project: string, name: string, request: string) {
-  const id = randomUUID();
-  await db.query(`INSERT INTO story_skill_reviews (workspace_id, project_id, id, name, submitted_by)
-    VALUES ($1,$2,$3,$4,$5)`, [...scope(actor, project), id, writingText(name, 120), actor.id]);
+  const { reviewId: id } = await createSkillSubmission(db, actor, { name, project });
   await auditWriting(db, actor, project, 'skill.submitted', request);
   return { id, state: 'pending' };
 }
 
 export async function decideReview(db: Database, actor: Identity, project: string,
   id: string, decision: 'approved' | 'rejected', request: string) {
-  const result = await db.query(`UPDATE story_skill_reviews SET state = $4, decided_by = $5
-    WHERE workspace_id = $1 AND project_id = $2 AND id = $3 AND state = 'pending'`,
-  [...scope(actor, project), id, decision, actor.id]);
-  if (!result.rowCount) throw new WritingError(409, '审核项不存在或已处理');
+  const result = await decideSkillVersion(db, actor, id, decision, project);
   await auditWriting(db, actor, project, `skill.${decision}`, request);
-  return { id, state: decision };
+  return result;
 }
 
 /* ---- Entity Lock 与风格墙 ---- */

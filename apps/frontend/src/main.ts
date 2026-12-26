@@ -60,7 +60,7 @@ import type { ApiResult, Shot, TakeKind } from './types.js';
     const tabs = ['Pavo.Show', 'Discovery', 'Canvas', 'Short Drama', 'Marketing'];
     const works = S.showTab === 'Pavo.Show' ? M.showWorks : M.showWorks.filter((w) => w.tab === S.showTab);
     return html`<div class="hero-glow" aria-hidden="true"><div class="glow-a"></div><div class="glow-b"></div></div>
-      <div class="home-banner"><span class="banner-spark">✦</span><b>Heyyyan series models newly launched</b><span class="sep-dot">·</span><span>Up to 18% off</span><button data-action="toast" data-value="活动提示已关闭" aria-label="关闭">✕</button></div>
+      ${localStorage.getItem('manju-banner-closed') ? '' : html`<div class="home-banner" id="homeBanner"><span class="banner-spark">✦</span><b>Heyyyan series models newly launched</b><span class="sep-dot">·</span><span>Up to 18% off</span><button data-action="banner-close" aria-label="关闭">✕</button></div>`}
       <section class="page home-top">
         <h1>What do you want to create today?</h1>
         ${API.enabled ? html`<nav class="row wrap" aria-label="项目操作">${app.dataset.role === 'owner' || app.dataset.role === 'editor' ? html`<a class="btn btn-primary btn-sm" href="#/creator/new">新建项目</a><a class="btn btn-ghost btn-sm" href="#/creator/import">导入剧本</a>` : ''}${API.connected && !M.projects.length ? html`<span>暂无项目</span>` : ''}</nav>` : ''}
@@ -68,10 +68,10 @@ import type { ApiResult, Shot, TakeKind } from './types.js';
           <button class="seg-item" data-action="home-mode" data-value="3d"${mode === '3d' ? ' data-active' : ''}>3D previs workspace</button></div>
         <form class="free-composer" data-action="free-submit">
           <textarea name="prompt" rows="3" placeholder="Just give instructions or upload references, Pavo will handle everything for you"></textarea>
-          <div class="free-composer-bar"><div class="row"><button type="button" class="round-btn" data-action="toast" data-value="已打开参考上传（mock）" title="添加参考">+</button>
-            <button type="button" class="pill-sm" data-action="toast" data-value="已选择 Agent 模式">✦ Agent ▾</button>
-            <button type="button" class="round-btn" data-action="toast" data-value="已打开工具设置">⚙</button>
-            <button type="button" class="round-btn" data-action="toast" data-value="已打开高级设置">◎</button></div>
+          <div class="free-composer-bar"><div class="row"><label class="round-btn" data-action="ref-upload" title="添加参考">${API.enabled ? html`<input type="file" data-action="ref-file" hidden>${'' }` : ''}+</label>
+            <button type="button" class="pill-sm" title="当前创作由 Agent 模式承接：提交后会创建真实项目草稿">✦ Agent ▾</button>
+            <button type="button" class="round-btn" disabled title="工具设置将随批次 D 的模型能力注册表开放">⚙</button>
+            <button type="button" class="round-btn" disabled title="高级设置将随批次 D 的能力注册表开放">◎</button></div>
             <button class="btn btn-primary btn-sm" type="submit">Send</button></div>
         </form>
         <nav class="bento home-bento">
@@ -82,8 +82,8 @@ import type { ApiResult, Shot, TakeKind } from './types.js';
       </section>
       <section class="show-section">
         <div class="show-head"><div class="show-tabs">${tabs.map((tab) => `<button class="show-tab" data-action="show-tab" data-value="${esc(tab)}"${S.showTab === tab ? ' data-active' : ''}>${esc(translate(tab))}</button>`).join('')}</div>
-          <button class="icon-btn" data-action="toast" data-value="作品搜索（mock）" aria-label="搜索作品">⌕</button></div>
-        <div class="show-masonry">${works.map((w) => `<article class="show-card${w.span ? ' span-2' : ''}" data-action="show-detail" data-value="${w.id}"><div class="show-cover" style="height:${w.h}px"><div class="art">${art(w.seed, 'wide')}</div><div class="scrim"></div></div><div class="show-title">${esc(w.title)}</div></article>`).join('')}</div>
+          <input class="search" data-action="show-search" placeholder="搜索作品…" aria-label="搜索作品"></div>
+        <div class="show-masonry">${works.map((w) => `<article class="show-card${w.span ? ' span-2' : ''}" data-action="show-detail" data-value="${w.id}" data-search="${esc((w.title + ' ' + (w.synopsis || '')).toLowerCase())}"><div class="show-cover" style="height:${w.h}px"><div class="art">${art(w.seed, 'wide')}</div><div class="scrim"></div></div><div class="show-title">${esc(w.title)}</div></article>`).join('')}</div>
       </section>`;
   }
 
@@ -110,11 +110,15 @@ import type { ApiResult, Shot, TakeKind } from './types.js';
           <div class="creator-drop">
             ${mode === 'upload' ? html`<div class="row" style="justify-content:center;margin-bottom:14px"><label class="creator-pill${S.pasteMode ? '' : ' active'}">↑ Upload My Script<input type="file" accept=".txt,.md,.markdown,.docx" data-action="upload-script" hidden></label>
                 <button type="button" class="creator-pill${S.pasteMode ? ' active' : ''}" data-action="paste-mode" data-value="paste">Paste Script</button></div>
-              ${S.pasteMode ? html`<textarea name="script" rows="7" placeholder="Paste your script here. Supports TXT/DOCX/Markdown formats; up to 100,000 characters"></textarea><div class="creator-count num">0 / 100000</div>`
+              ${S.pasteMode ? html`<textarea name="script" rows="7" placeholder="Paste your script here. Supports TXT/DOCX/Markdown formats; up to 100,000 characters">${esc(S.uploadedScript || '')}</textarea><div class="creator-count num">0 / 100000</div>`
                 : html`<div class="drop-hint"><p>Supports TXT/DOCX/Markdown formats; script length up to 100,000 characters. Drag and drop here to upload</p></div>`}`
               : html`<textarea name="idea" rows="7" placeholder="Enter your story ideas here. You can include story setting, protagonist traits, plot, ending, etc..."></textarea><div class="creator-count num">0 / 100000</div>`}
           </div>
-          <div class="creator-footer"><div class="row wrap"><span class="creator-pill">✧ Style ▾</span><span class="creator-pill">▯ 9:16 ▾</span><span class="creator-pill num">05 Episodes ▾</span></div>
+          <div class="creator-footer"><div class="row wrap">
+            <label class="creator-pill">✧ <select name="style" aria-label="风格"><option value="cinematic">电影写实</option><option value="animation">动画</option><option value="comic">漫画</option><option value="documentary">纪实</option></select></label>
+            <label class="creator-pill">▯ <select name="aspectRatio" aria-label="画幅"><option>9:16</option><option>16:9</option><option>1:1</option></select></label>
+            <label class="creator-pill num">集 <input name="plannedEpisodes" type="number" min="1" max="100" value="1" style="width:52px;background:none;border:none;color:inherit;font:inherit;text-align:center"></label>
+            </div>
             <button class="btn btn-primary btn-sm" type="submit">Start Creating</button></div>
         </form>
       </div>
@@ -122,7 +126,7 @@ import type { ApiResult, Shot, TakeKind } from './types.js';
         <span class="creator-tab-label${S.projectTab === 'featured' ? ' active' : ''}" data-action="project-tab" data-value="featured">Featured Projects</span></div>
         <a class="creator-pill" href="#/playlet">Manage</a></div>
       <div class="creator-project-grid">${listed.map((x) => html`<article class="creator-project"><a class="creator-cover" href="${API.enabled ? `/?project=${encodeURIComponent(x.id)}#/studio/outline` : `#/playlet/${x.id}/outline`}" aria-label="${esc(x.name)}"><div class="art">${art(x.seed, 'wide')}</div><div class="scrim"></div></a>
-        <div class="creator-meta"><div class="row"><b>${esc(x.name)}</b><span class="spacer"></span><button class="icon-btn-sm" data-action="toast" data-value="更多操作（mock）">···</button></div>
+        <div class="creator-meta"><div class="row"><b>${esc(x.name)}</b><span class="spacer"></span><a class="icon-btn-sm" href="${API.enabled ? `/?project=${encodeURIComponent(x.id)}#/studio/overview` : `#/playlet/${x.id}/outline`}" title="打开项目概览" aria-label="打开项目概览">···</a></div>
         <div class="small muted num">${x.episodes} Episodes · ${x.updated}</div></div></article>`).join('')}</div>
     </section>`;
   }
@@ -188,10 +192,10 @@ import type { ApiResult, Shot, TakeKind } from './types.js';
         <div class="syn-row"><label>Target Audience</label><div>${esc(p.audience)}</div></div>
         <div class="syn-row"><label>Synopsis Outline</label><p>${esc(p.outline)}</p></div>
       </div>
-      <div class="card script-content"><div class="row"><h3>Script Content</h3><span class="spacer"></span><button class="icon-btn-sm" data-action="toast" data-value="稿件历史与修订基线（mock）">···</button></div>
+      <div class="card script-content"><div class="row"><h3>Script Content</h3><span class="spacer"></span><button class="icon-btn-sm" data-action="history-modal" title="稿件历史与修订基线">···</button></div>
         ${M.episodes.slice(0, 2).map((ep, i) => `<details class="episode-block"${i === 0 ? ' open' : ''}><summary><span class="caret">▾</span><b>Episode ${ep.number} ${esc(ep.title)}</b>${badge(ep.status, ep.status === 'Completed' ? 'success' : 'warn')}<span class="spacer"></span><span class="small muted">${ep.characters} Characters | ${ep.scenes} Scene</span></summary>
           <div class="episode-body">${M.scriptScenes.map((sc) => html`<div class="scene-block"><h4>${sc.code}</h4><div class="scene-meta">时空：${esc(sc.title)}</div><div class="scene-meta">出场角色：${esc(sc.characters)}</div><p>${esc(sc.text).replace(/\n/g, html`<br>`)}</p></div>`).join('')}
-            <div class="actions" style="margin-top:12px"><button class="btn btn-ghost btn-sm" data-action="toast" data-value="已保存场次草稿，不继承已采用素材（mock）">编辑场次</button><a class="btn btn-quiet btn-sm" href="#/studio/board/${ep.id}">查看分镜 →</a></div></div></details>`).join('')}
+            <div class="actions" style="margin-top:12px"><button class="btn btn-ghost btn-sm" data-action="scene-edit" data-value="${esc(ep.id)}">编辑场次</button><a class="btn btn-quiet btn-sm" href="#/studio/board/${ep.id}">查看分镜 →</a></div></div></details>`).join('')}
       </div></div>
       <div class="stage-footer"><span class="footer-orb">✦</span><span class="stage-footer-msg">Script organized. Assets are ready to be generated.</span><span class="spacer"></span>
         <button class="btn btn-quiet btn-sm" data-action="conflict-modal">模拟 409 冲突</button><a class="btn btn-white btn-sm" href="#/studio/assets">Next</a></div>`;
@@ -207,7 +211,7 @@ import type { ApiResult, Shot, TakeKind } from './types.js';
       <div class="assets-top"><div class="assets-tabs-wrap"><div class="count-tabs">${tabs.map(([k, name]) =>
         `<button class="count-tab asset-tab" data-action="asset-cat" data-value="${k}"${kind === k ? ' data-active' : ''}>${esc(translate(name))}</button>`).join('')}</div>
         <div class="asset-tip-bubble">Before generating assets, please note that generated versions are bound to shots, not names</div></div>
-        <div class="assets-sync"><button class="btn btn-quiet btn-sm" data-action="toast" data-value="已同步未生成镜头（mock）">↻ Sync Assets</button>
+        <div class="assets-sync"><button class="btn btn-quiet btn-sm" data-action="sync-assets">↻ Sync Assets</button>
           <span class="small muted">Auto Sync</span><span class="switch" role="switch" aria-checked="${S.autoSync}" data-action="toggle-sync"></span></div></div>
       <div class="asset-add-bar"><div><b>Add New ${esc(translate(label === '人物' ? '角色实体' : label))}</b><p>Create a Blank Character or Add from Library.</p></div>
         <button class="btn btn-white btn-sm" data-action="add-entity">+ Add</button></div>
@@ -228,15 +232,17 @@ import type { ApiResult, Shot, TakeKind } from './types.js';
   function episodesView() {
     return html`<div class="episodes-page">
       <div class="row" style="margin-bottom:20px"><h1 class="stage-title">${M.episodes.length} Episodes</h1><span class="spacer"></span>
-        <button class="btn btn-ghost btn-sm" data-action="toast" data-value="已新建剧集草稿（mock）">+ New Episode</button>
-        <button class="btn btn-white btn-sm" data-action="toast" data-value="已进入批量选择模式（mock）">Bulk Select</button></div>
-      <div class="episode-row-grid">${M.episodes.map((e) => html`<article class="episode-wide">
+        <button class="btn btn-ghost btn-sm" data-action="episode-new">+ New Episode</button>
+        <button class="btn btn-white btn-sm" data-action="bulk-select"${S.bulkMode ? ' data-active' : ''}>Bulk Select</button></div>
+      <div class="episode-row-grid">${M.episodes.map((e) => html`<article class="episode-wide${S.bulkMode && (S.bulkSelection || []).includes(e.id) ? ' selected' : ''}"${S.bulkMode ? ` data-action="bulk-toggle" data-value="${esc(e.id)}" style="cursor:pointer"` : ''}>
         <div class="episode-wide-num num">${e.number}</div>
         <div class="episode-wide-thumb"><div class="art">${art('ep' + e.number, 'wide')}</div><div class="scrim"></div><span class="thumb-play">▣</span></div>
         <div class="episode-wide-body"><div class="row"><b>${esc(e.title)}</b><span class="spacer"></span>
           <button class="icon-btn-sm" data-action="toast" data-value="第 ${e.number} 集：${esc(e.synopsis)}">···</button></div>
           <div class="small muted num">${e.characters} Characters | ${e.scenes} Scene</div>
           <div class="row" style="margin-top:12px"><button class="btn btn-white btn-sm" data-action="quote-modal" data-count="${e.shots || 4}" data-scope="第 ${e.number} 集 · ${esc(e.title)}">Generate Storyboard Script</button></div></div></article>`).join('')}</div>
+      ${S.bulkMode ? html`<div class="notice-bar" style="margin-top:12px">批量选择模式：已选 ${(S.bulkSelection || []).length} 集。选择后点下方按钮，进入报价确认后批量生成分镜脚本。<span class="spacer"></span>
+        <button class="btn btn-primary btn-sm" data-action="bulk-generate" ${(S.bulkSelection || []).length ? '' : 'disabled'}>批量生成已选剧集</button></div>` : ''}
       <p class="asset-foot-note small muted">每集先核对角色数与场景数，再生成分镜脚本；提交前展示可取得价格与次数确认，确认前无任务、无扣费。</p></div>
       <div class="stage-footer"><span class="footer-orb">✦</span><span class="stage-footer-msg">分镜采用后可单镜或批量提交生成；导出使用固定输入版本。</span><span class="spacer"></span>
         <a class="btn btn-quiet btn-sm" href="#/studio/timeline">时间线工作台</a><a class="btn btn-white btn-sm" href="#/studio/timeline">Next</a></div>`;
@@ -253,10 +259,12 @@ import type { ApiResult, Shot, TakeKind } from './types.js';
       ${M.activeProject.needsUpdate ? html`<div class="notice-bar"><span>上游剧本变更：3 个镜头标记为 needsUpdate，既有素材继续引用已固定版本，不自动替换。</span><span class="spacer"></span><button class="btn btn-ghost btn-sm" data-action="quote-modal" data-count="3" data-scope="局部更新 · 3 镜">局部更新</button></div>` : ''}
       ${M.shots.map((shot) => `<article class="shot-row" id="shot-${shot.index}"><div class="shot-head"><h4>${shot.title} · ${shot.seconds} 秒</h4>
         <span class="version-chip">${esc(shot.framing)}</span><span class="version-chip">${shot.entities.map(esc).join(' · ')}</span><span class="spacer"></span>
-        <button class="btn btn-quiet btn-sm" data-action="toast" data-value="已保存为新分镜草稿，不继承已采用素材">编辑镜头</button></div>
+        <button class="btn btn-quiet btn-sm" data-action="shot-edit" data-value="${shot.index}">编辑镜头</button></div>
         <div class="shot-grid"><div class="shot-pane"><h5>画面描述 <span>${shot.seconds}s</span></h5><p>${esc(shot.description)}</p>
           <p class="small muted" style="margin-top:10px">提示词：${esc(shot.prompt)}</p>
-          <div class="actions" style="margin-top:12px"><button class="btn btn-ghost btn-sm" data-action="quote-modal" data-count="1" data-scope="${shot.title}">单镜生成</button><button class="btn btn-quiet btn-sm" data-action="toast" data-value="已上移/下移镜头并生成新草稿">↑ ↓ 重排</button></div></div>
+          <div class="actions" style="margin-top:12px"><button class="btn btn-ghost btn-sm" data-action="quote-modal" data-count="1" data-scope="${shot.title}">单镜生成</button>
+            <button class="btn btn-quiet btn-sm" data-action="shot-move" data-value="${shot.index}:up" title="上移并生成新分镜草稿">↑ 上移</button>
+            <button class="btn btn-quiet btn-sm" data-action="shot-move" data-value="${shot.index}:down" title="下移并生成新分镜草稿">↓ 下移</button></div></div>
         ${(['image', 'video', 'audio'] as TakeKind[]).map((kind) => {
           const takes = shot.takes[kind] || [];
           const adopted = takes.find((t) => t.adopted);
@@ -351,8 +359,8 @@ import type { ApiResult, Shot, TakeKind } from './types.js';
       <div class="meta-grid">${stats.map(([k, v]) => html`<div class="meta-cell"><label>${esc(translate(k))}</label><div class="num">${v}</div></div>`).join('')}</div>
       <div class="list">${rows.length ? rows.map((t: any) => html`<div class="list-item"><span class="rev num">${esc(String(t.id).slice(0, 8))}</span><div class="grow"><div class="t">${esc(t.label)} · 第 ${t.episode} 集 · ${esc(t.model)}</div><div class="d">${esc(t.time)} · ${t.percent}%</div></div>
         ${badge(statusText(t.status), statusTone(t.status))}
-        ${t.status === 'failed' ? html`<button class="btn btn-ghost btn-sm" data-action="toast" data-value="${esc(translate(on ? '重试请前往业务页媒体中心' : '已按供应商任务 ID 重试'))}">重试</button>` : ''}
-        ${t.status === 'needs_review' ? html`<button class="btn btn-primary btn-sm" data-action="toast" data-value="${esc(translate(on ? '对账请前往业务页媒体中心' : '已标记为待核对'))}">核对</button>` : ''}</div>`).join('') : html`<div class="list-item"><div class="grow"><div class="t">服务端暂无生成任务与媒体素材</div><div class="d">确认报价或上传素材后回读</div></div></div>`}</div>`;
+        ${t.status === 'failed' ? html`<button class="btn btn-ghost btn-sm" data-action="task-retry" data-value="${esc(String(t.id))}" title="按供应商任务 ID 重试">重试</button>` : ''}
+        ${t.status === 'needs_review' ? html`<button class="btn btn-primary btn-sm" data-action="task-reconcile" data-value="${esc(String(t.id))}">核对</button>` : ''}</div>`).join('') : html`<div class="list-item"><div class="grow"><div class="t">服务端暂无生成任务与媒体素材</div><div class="d">确认报价或上传素材后回读</div></div></div>`}</div>`;
   }
 
   /* ============ 项目概览 / 发行 ============ */
@@ -396,7 +404,7 @@ import type { ApiResult, Shot, TakeKind } from './types.js';
     return html`<div class="panel-title"><div><h1>发行与本地化</h1><p>一次母版，多语种字幕与配音，输出各渠道规格</p></div>
       <div class="panel-actions"><button class="btn btn-ghost btn-sm" data-action="publish-modal">Publish Short Drama</button><a class="btn btn-primary btn-sm" href="#/studio/timeline">前往时间线</a></div></div>
       <div class="list">${M.exports.map((x) => html`<div class="list-item"><span class="rev num">${x.width}×${x.height}</span><div class="grow"><div class="t">第 ${x.episode} 集 · ${esc(x.title)}</div><div class="d">${x.time} · ${x.version}</div></div>
-        ${badge('已成片', 'success')}<button class="btn btn-ghost btn-sm" data-action="toast" data-value="已下载独立字幕">字幕</button><button class="btn btn-primary btn-sm" data-action="toast" data-value="已下载 MP4（mock）">下载 MP4</button></div>`).join('')}</div>`;
+        ${badge('已成片', 'success')}<a class="btn btn-ghost btn-sm" href="${x.epId ? API.projectPath(`/production/episodes/${encodeURIComponent(x.epId)}/assets.zip`) : '#/studio/media'}" download>下载素材包</a></div>`).join('')}</div>`;
   }
 
   /* ============ 路由调度 ============ */
@@ -502,14 +510,17 @@ import type { ApiResult, Shot, TakeKind } from './types.js';
   }
   /* 画布 DAG 自动持久化：debounce 写入服务端，409 时不静默覆盖 */
   let canvasSaveTimer: number | undefined;
-  async function flushCanvasSave(): Promise<void> {
+  async function flushCanvasSave(force = false): Promise<void> {
     clearTimeout(canvasSaveTimer);
+    const pending = canvasSaveTimer !== undefined;
     canvasSaveTimer = undefined;
     if (!API.enabled || !API.projectId) return;
-    const s = VIEWS_CANVAS.ensureBoard();
+    const s = VIEWS_CANVAS.ensureBoard() as ReturnType<typeof VIEWS_CANVAS.ensureBoard> & { canvasDirty?: boolean };
+    if (!force && !pending && !s.canvasDirty) return; // 无结构改动时不空转 revision
     VIEWS_CANVAS.setCanvasSaveState('saving');
     const res = await API.saveCanvas(s.canvasId || 'main', Number(s.canvasRevision) || 0, s.boardNodes, s.boardEdges);
     if (res.ok) {
+      s.canvasDirty = false;
       VIEWS_CANVAS.setCanvasSaveState('saved', Number(res.data?.revision) || 0);
       return;
     }
@@ -518,8 +529,46 @@ import type { ApiResult, Shot, TakeKind } from './types.js';
   }
   function queueCanvasSave(): void {
     if (!API.enabled) return;
+    (VIEWS_CANVAS.ensureBoard() as { canvasDirty?: boolean }).canvasDirty = true;
     clearTimeout(canvasSaveTimer);
     canvasSaveTimer = window.setTimeout(() => { void flushCanvasSave(); }, 400);
+  }
+  /** F07-05/06/13/16：同步当前画布的运行历史与 Agent 提案卡 */
+  async function refreshCanvasRuntime(canvasId = VIEWS_CANVAS.activeCanvasId(), notice?: string): Promise<void> {
+    if (!API.enabled || !API.projectId) return;
+    const [runs, proposals] = await Promise.all([
+      API.loadCanvasRuns(canvasId), API.loadCanvasProposals(canvasId),
+    ]);
+    VIEWS_CANVAS.setCanvasRuntime((runs.data && runs.data.items) || [],
+      (proposals.data && proposals.data.items) || [], notice);
+  }
+  /** 将自然语言目标翻译为受限画布工具提案（批准前不执行任何写入） */
+  function proposalStepsFromGoal(goal: string, s: ReturnType<typeof VIEWS_CANVAS.ensureBoard>): Array<{ tool: string; args: Record<string, unknown> }> {
+    const lower = goal.toLowerCase();
+    if (/运行整图|run (all|workflow)/i.test(lower)) return [{ tool: 'run_node', args: {} }];
+    if (/新增|创建|补充|生成.*节点|add|create/i.test(lower)) {
+      const id = 'a-' + Date.now().toString(36).slice(-6);
+      const kind = /分镜|镜头|storyboard/i.test(lower) ? 'storyboard'
+        : /剧本|脚本|script/i.test(lower) ? 'script'
+        : /图|image/i.test(lower) ? 'image' : 'text';
+      const steps: Array<{ tool: string; args: Record<string, unknown> }> = [{
+        tool: 'create_node', args: { id, title: goal.slice(0, 60), kind,
+          x: 80 + (s.boardNodes.length % 4) * 190, y: 70 + Math.floor(s.boardNodes.length / 4) * 120 },
+      }];
+      const anchor = s.boardSelection || s.boardNodes[s.boardNodes.length - 1]?.id;
+      if (anchor && /连接|connect|下游/i.test(lower)) steps.push({ tool: 'connect', args: { from: anchor, to: id } });
+      if (/运行|run/i.test(lower)) steps.push({ tool: 'run_node', args: { node: id } });
+      return steps;
+    }
+    const target = s.boardNodes.find((n) => goal.includes(n.title))?.id || s.boardSelection || s.boardNodes[0]?.id;
+    if (/运行|run/i.test(lower) && target) return [{ tool: 'run_node', args: { node: target } }];
+    if (/删除|delete/i.test(lower) && target) return [{ tool: 'delete_node', args: { node: target } }];
+    if (/移动|move/i.test(lower) && target) return [{ tool: 'move_node', args: { node: target, x: 120, y: 120 } }];
+    if (/连接|connect/i.test(lower) && s.boardNodes.length >= 2) {
+      return [{ tool: 'connect', args: { from: s.boardNodes[s.boardNodes.length - 2].id,
+        to: s.boardNodes[s.boardNodes.length - 1].id } }];
+    }
+    return [];
   }
   async function loadLiveCanvas(projectId: string, canvasId = 'main'): Promise<void> {
     if (!API.enabled || !projectId) return;
@@ -541,8 +590,9 @@ import type { ApiResult, Shot, TakeKind } from './types.js';
       VIEWS_CANVAS.setCanvasData(key, res.data);
     } else {
       VIEWS_CANVAS.setCanvasData(key, null);
-      await flushCanvasSave();
+      await flushCanvasSave(true);
     }
+    await refreshCanvasRuntime(canvasId);
   }
   async function handleAction(ev: Event) {
     const target = ev.target as Element | null;
@@ -595,7 +645,11 @@ import type { ApiResult, Shot, TakeKind } from './types.js';
           const idea = String(data.get('idea') || '').trim();
           const firstLine = (script || idea).split('\n')[0].replace(/^#+\s*/, '').trim();
           const name = String(data.get('name') || firstLine || '我的漫剧项目').trim().slice(0, 120);
-          const res = await API.createProject({ name, script, aspectRatio: String(data.get('aspectRatio') || '9:16'), plannedEpisodes: Number(data.get('plannedEpisodes') || 1) });
+          const style = String(data.get('style') || '');
+          const res = await API.createProject({ name, script,
+            style: style || undefined,
+            aspectRatio: String(data.get('aspectRatio') || '9:16'),
+            plannedEpisodes: Number(data.get('plannedEpisodes') || 1) });
           if (!res.ok) { toast(API.message(res, '项目创建失败')); break; }
           render(); go('#/studio/outline');
           toast('已创建项目 ' + name + '，进入三段式流水线');
@@ -631,9 +685,91 @@ import type { ApiResult, Shot, TakeKind } from './types.js';
         }
         toast('已拆解参考素材与指令，正在创建画布节点（mock）'); go(`#/canvas/project/${VIEWS_CANVAS.defaultCanvasId()}`); break;
       }
-      case 'canvas-agent': ev.preventDefault(); toast('已发送给 Agent，生成结果将作为新节点（mock）'); (t as HTMLFormElement).reset(); break;
-      case 'canvas-shuffle': toast('已换一批推荐技能（mock）'); break;
-      case 'canvas-skill': toast('已把技能载入当前画布对话（mock）'); break;
+      case 'canvas-agent': {
+        /* F07-16：自然语言目标先生成待批准提案卡，展示步骤与费用，人工拍板后才执行 */
+        ev.preventDefault();
+        const form = t as HTMLFormElement;
+        const goal = String(new FormData(form).get('msg') || '').trim();
+        if (!goal) break;
+        if (!API.enabled) { toast('画布 Agent 提案需 LIVE 数据源（mock）'); form.reset(); break; }
+        const steps = proposalStepsFromGoal(goal, VIEWS_CANVAS.ensureBoard());
+        if (!steps.length) { toast('请输入画布操作，例如「新增分镜节点并连接运行」'); break; }
+        await flushCanvasSave();
+        const st = VIEWS_CANVAS.ensureBoard();
+        const res = await API.createCanvasProposal(VIEWS_CANVAS.activeCanvasId(), Number(st.canvasRevision) || 0, goal, steps);
+        if (!res.ok) {
+          toast(res.status === 409 ? '画布修订冲突，请先 ↺ 载入最新画布' : API.message(res));
+          break;
+        }
+        form.reset();
+        await refreshCanvasRuntime(VIEWS_CANVAS.activeCanvasId());
+        render(); toast('已生成画布 Agent 提案，请核对步骤与费用后批准');
+        break;
+      }
+      case 'canvas-run-node':
+      case 'canvas-run-workflow': {
+        if (!API.enabled) { toast('节点运行需 LIVE 数据源（mock）'); break; }
+        await flushCanvasSave();
+        const st = VIEWS_CANVAS.ensureBoard();
+        const isAll = action === 'canvas-run-workflow';
+        const node = isAll ? undefined : value;
+        const res = await API.runCanvasNodes(VIEWS_CANVAS.activeCanvasId(), Number(st.canvasRevision) || 0,
+          { node, mode: isAll ? 'workflow' : 'node' });
+        if (!res.ok) {
+          toast(res.status === 409 ? '画布修订冲突，请先 ↺ 载入最新画布' : API.message(res));
+          break;
+        }
+        const notice = `已运行 ${res.data.executed} 节点 · ${res.data.failed} 失败 · 0 积分`;
+        if (node) VIEWS_CANVAS.selectNode(node);
+        await refreshCanvasRuntime(VIEWS_CANVAS.activeCanvasId(), notice);
+        render(); toast(notice);
+        break;
+      }
+      case 'canvas-take-select': {
+        if (!API.enabled) break;
+        await flushCanvasSave();
+        const st = VIEWS_CANVAS.ensureBoard();
+        const res = await API.selectCanvasTake(VIEWS_CANVAS.activeCanvasId(), Number(st.canvasRevision) || 0,
+          t.dataset.node || '', value);
+        if (!res.ok) {
+          VIEWS_CANVAS.setCanvasSaveState(res.status === 409 ? 'conflict' : 'error');
+          toast(res.status === 409 ? '画布修订冲突，请先 ↺ 载入最新画布' : API.message(res));
+          break;
+        }
+        VIEWS_CANVAS.setCanvasData(st.canvasKey || '', res.data?.canvas || res.data);
+        await refreshCanvasRuntime(VIEWS_CANVAS.activeCanvasId(), `已采用 Take #${res.data?.take?.take_no || ''}`);
+        render(); toast('已采用该 Take 并写入节点（0 积分）');
+        break;
+      }
+      case 'canvas-proposal-decision': {
+        if (!API.enabled) break;
+        await flushCanvasSave();
+        const decision = t.dataset.decision === 'approved' ? 'approved' : 'rejected';
+        const res = await API.decideCanvasProposal(VIEWS_CANVAS.activeCanvasId(), value, decision);
+        if (!res.ok) {
+          toast(res.status === 409 && res.data?.revision
+            ? '画布修订冲突，请先 ↺ 载入最新画布' : API.message(res));
+          break;
+        }
+        const st = VIEWS_CANVAS.ensureBoard();
+        if (res.data?.canvas) VIEWS_CANVAS.setCanvasData(st.canvasKey || '', res.data.canvas);
+        const notice = decision === 'approved' ? '提案已执行并回传工具结果' : '提案已拒绝';
+        await refreshCanvasRuntime(VIEWS_CANVAS.activeCanvasId(), notice);
+        render(); toast(notice);
+        break;
+      }
+      case 'canvas-proposals-refresh': {
+        await refreshCanvasRuntime(VIEWS_CANVAS.activeCanvasId());
+        render(); toast('已刷新 Agent 提案与运行历史'); break;
+      }
+      case 'canvas-shuffle': S.shuffleSeed = ((S.shuffleSeed || 0) + 1) % 97; render(); toast('已换一批数据库推荐技能'); break;
+      case 'canvas-skill': {
+        const C = VIEWS_CANVAS, s = C.ensureBoard();
+        const len = s.boardNodes.length;
+        C.addNode(String(value).slice(0, 40), 120 + (len % 4) * 190, 60 + Math.floor(len / 4) * 150);
+        render(); queueCanvasSave(); toast(`已把技能「${value}」载入为画布节点`);
+        break;
+      }
       case 'canvas-node': VIEWS_CANVAS.selectNode(value); render(); break;
       case 'canvas-node-deselect': VIEWS_CANVAS.selectNode(null); render(); break;
       case 'canvas-node-delete':
@@ -717,12 +853,66 @@ import type { ApiResult, Shot, TakeKind } from './types.js';
         await loadLiveCanvas(API.projectId, next);
         render(); toast('画布已删除'); break;
       }
+      case 'canvas-chip': {
+        const input = document.querySelector('.cv-agent-bar input, .cv-composer textarea') as HTMLInputElement | HTMLTextAreaElement | null;
+        if (input) { input.value = (input.value || '') + String(value); input.focus(); }
+        toast(`已填入「${value}」到画布指令`);
+        break;
+      }
+      case 'canvas-sidebar': document.body.classList.toggle('canvas-side-collapsed'); break;
+      case 'canvas-grid': document.querySelector('.cv-world')?.classList.toggle('grid-on'); break;
+      case 'canvas-layout': {
+        const s = VIEWS_CANVAS.ensureBoard();
+        s.boardNodes.forEach((n, i) => { n.x = 40 + (i % 3) * 240; n.y = 40 + Math.floor(i / 3) * 180; });
+        render(); queueCanvasSave(); toast('已按网格自动布局并保存');
+        break;
+      }
+      case 'canvas-collab': openModal('collab'); break;
+      case 'canvas-share': {
+        try { await navigator.clipboard.writeText(location.href); toast('分享链接已复制到剪贴板'); }
+        catch { toast('复制失败：请手动复制地址栏链接'); }
+        break;
+      }
+      case 'copy-text': {
+        try { await navigator.clipboard.writeText(value); toast('已复制到剪贴板'); }
+        catch { toast('复制失败，请手动复制'); }
+        break;
+      }
       case 'canvas-reload': {
         await loadLiveCanvas(API.projectId, VIEWS_CANVAS.activeCanvasId());
         render(); toast('已载入服务端最新画布'); break;
       }
-      case 'canvas-public': t.classList.toggle('on'); toast(t.classList.contains('on') ? '画布已设为公开' : '画布已设为私密'); break;
-      case 'canvas-publish-submit': toast('作品已提交发布，等待审核（mock）'); go('#/my-work'); break;
+      case 'canvas-public': {
+        const next = !t.classList.contains('on');
+        if (!API.enabled) { t.classList.toggle('on', next); toast(next ? '画布已设为公开（mock）' : '画布已设为私密（mock）'); break; }
+        if (!API.projectId) { toast('请先从无限画布选择一个项目，再设置公开状态'); break; }
+        let res = await API.updateCanvasMeta(VIEWS_CANVAS.activeCanvasId(), { isPublic: next });
+        if (!res.ok) {
+          /* 项目尚未落盘画布（例如只发布过空白画布）：先初始化主画布再设置公开状态 */
+          const created = await API.saveCanvas(VIEWS_CANVAS.activeCanvasId(), 0, [], []);
+          if (!created.ok) { toast(API.message(created, '画布尚未初始化，无法设置公开状态')); break; }
+          res = await API.updateCanvasMeta(VIEWS_CANVAS.activeCanvasId(), { isPublic: next });
+        }
+        if (!res.ok) { toast(API.message(res, '公开状态保存失败')); break; }
+        render();
+        toast(next ? '画布已设为公开（已写入数据库）' : '画布已设为私密（已写入数据库）');
+        break;
+      }
+      case 'canvas-publish-submit': {
+        if (!API.enabled) { toast('作品已提交发布，等待审核（mock）'); go('#/my-work'); break; }
+        const scope = (t as HTMLElement).closest('.cv-publish') || document;
+        const title = (scope.querySelector('.cv-field input') as HTMLInputElement)?.value?.trim();
+        const textareas = scope.querySelectorAll('.cv-field textarea');
+        await liveAction(() => API.submitShowcase({
+          workTitle: title || '未命名作品',
+          episode: (scope.querySelector('select') as HTMLSelectElement)?.value || '',
+          synopsis: (textareas[0] as HTMLTextAreaElement)?.value?.trim() || '',
+          scriptDescription: (textareas[1] as HTMLTextAreaElement)?.value?.trim() || '',
+          publish: true,
+        }), () => '作品已投稿到社区作品库（写入数据库）');
+        go('#/my-work');
+        break;
+      }
       case 'assistant-open': {
         S.showStudioRight = true;
         const panel = byId('studioRight');
@@ -732,23 +922,267 @@ import type { ApiResult, Shot, TakeKind } from './types.js';
       }
       case 'toggle-sync': S.autoSync = !S.autoSync; render(); toast(S.autoSync ? 'Auto Sync 已开启' : 'Auto Sync 已关闭'); break;
       case 'skill-cat': S.skillCategory = value; render(); break;
-      case 'skill-scope': toast(`已切换 ${value}（mock）`); break;
+      case 'skill-scope': S.skillScope = value; render(); break;
+      case 'skill-search': {
+        const q = String((t as HTMLInputElement).value || '').trim().toLowerCase();
+        document.querySelectorAll('.skill-card[data-search]').forEach((card) => {
+          (card as HTMLElement).hidden = Boolean(q && !String(card.getAttribute('data-search') || '').includes(q));
+        });
+        break;
+      }
+      case 'skill-favorite': {
+        if (API.enabled) {
+          await liveAction(() => API.toggleSkillFavorite(value), (res) =>
+            res.data.favorite ? '技能已加入收藏（写入数据库）' : '已取消技能收藏（写入数据库）');
+          break;
+        }
+        const skill = M.skills.find((x) => x.id === value);
+        if (skill) { skill.favorite = !skill.favorite; render(); toast(skill.favorite ? '已收藏技能（mock）' : '已取消收藏（mock）'); }
+        break;
+      }
+      case 'skill-review-submit':
+        if (API.enabled) {
+          await liveAction(() => API.submitSkill(value || '自定义创意技能'), () => '已提交至服务端待审技能列表');
+          break;
+        }
+        toast('已提交至待审草稿（mock）'); break;
       case 'skill-detail': openModal('skill', value); break;
+      case 'catalog-skill-decision': {
+        const decision = t.getAttribute('data-decision');
+        if (decision === 'approved' || decision === 'rejected') {
+          await liveAction(() => API.decideCatalogSkill(value, decision), () => translate('审核完成'));
+        }
+        break;
+      }
       case 'skill-page': go('#/skills/' + value); break;
       case 'new-skill': go('#/skills/new'); break;
       case 'inspiration-sort': S.inspirationSort = value; render(); break;
       case 'inspiration-cat': S.inspirationCat = value; render(); break;
       case 'show-media': S.showMedia = value; render(); break;
       case 'show-hot-cat': S.showHotCat = value; render(); break;
-      case 'tool-open': toast(`已打开创意工具「${value}」（mock）`); go('#/mode/freeform'); break;
+      case 'tool-open': go('#/mode/freeform'); break;
       case 'playlet-tab': S.playletTab = value; render(); break;
+      case 'sd-asset-cat': S.sdAssetCat = value; render(); break;
       case 'playlet-open': go('#/playlet/' + value + '/outline'); break;
       case 'credit-page': go('#/' + value); break;
       case 'sub-tab': S.subTab = value; render(); break;
       case 'upgrade-cycle': S.upgradeCycle = value; render(); break;
       case 'watermark-toggle': S.watermarkExport = S.watermarkExport === false; render(); toast(S.watermarkExport === false ? '成片水印已关闭' : '成片水印已开启'); break;
       case 'credit-tab': S.creditStoreTab = value; render(); break;
-      case 'add-entity': toast('已打开新增资产表单（mock）'); go('#/studio/assets'); break;
+      case 'banner-close': localStorage.setItem('manju-banner-closed', '1'); render(); break;
+      case 'show-search': {
+        const q = String((t as HTMLInputElement).value || '').trim().toLowerCase();
+        document.querySelectorAll('.show-card[data-search]').forEach((card) => {
+          (card as HTMLElement).hidden = Boolean(q && !String(card.getAttribute('data-search') || '').includes(q));
+        });
+        break;
+      }
+      case 'upload-script': {
+        /* 上传剧本：读取文本内容并预填到粘贴输入框（TXT / MD；DOCX 请改用粘贴） */
+        const input = t as HTMLInputElement;
+        const file = input.files && input.files[0];
+        if (!file) break;
+        if (!/\.(txt|md|markdown)$/i.test(file.name)) { toast('请上传 TXT / Markdown 文件；DOCX 内容请改用粘贴输入'); break; }
+        if (file.size > 200_000) { toast('文件过大（上限 20 万字符），请拆分后上传'); break; }
+        try {
+          const text = await file.text();
+          if (!text.trim()) { toast('文件内容为空'); break; }
+          S.uploadedScript = text.slice(0, 100_000);
+          S.pasteMode = true;
+          render();
+          toast(`已读取 ${file.name}（${text.length} 字符），请核对后点 Start Creating`);
+        } catch { toast('文件读取失败，请改用粘贴输入'); }
+        break;
+      }
+      case 'skill-create-submit': {
+        /* 新建技能：提交名称与描述到服务端待审技能列表（story_skills status=pending） */
+        ev.preventDefault();
+        const fdSkill = new FormData(t as HTMLFormElement);
+        const skillName = String(fdSkill.get('skillName') || '').trim().slice(0, 120);
+        const skillDesc = String(fdSkill.get('skillDesc') || '').trim().slice(0, 500);
+        if (!skillName) { toast('请填写技能名称'); break; }
+        if (!API.enabled) { toast(`技能「${skillName}」已进入待审列表（mock）`); break; }
+        await liveAction(() => API.submitSkill(skillName + (skillDesc ? `：${skillDesc}` : '')), () => `技能「${skillName}」已提交待审（写入数据库）`);
+        break;
+      }
+      case 'prompt-style-submit': {
+        ev.preventDefault();
+        const fd = new FormData(t as HTMLFormElement);
+        const visualStyle = String(fd.get('visualStyle') || '').trim();
+        const aspectRatio = String(fd.get('aspectRatio') || '').trim();
+        const plannedEpisodes = Number(fd.get('plannedEpisodes') || 0) || undefined;
+        if (!API.enabled) { toast('风格设定已保存至草稿（mock）'); break; }
+        const res = await API.updateProjectSettings(API.projectId, { visualStyle, aspectRatio, plannedEpisodes });
+        if (!res.ok) { toast(API.message(res, '风格设定保存失败')); break; }
+        await API.refresh();
+        render();
+        toast('风格设定已保存到项目（写入数据库）');
+        break;
+      }
+      case 'model-create-submit': {
+        ev.preventDefault();
+        const fd = new FormData(t as HTMLFormElement);
+        const res = await API.createMediaModel({
+          key: String(fd.get('displayName') || '').trim(),
+          displayName: String(fd.get('displayName') || '').trim(),
+          modality: String(fd.get('modality') || 'video'),
+          providerModelId: String(fd.get('providerModelId') || '').trim(),
+          isDefault: fd.get('isDefault') === 'on',
+        });
+        if (!res.ok) { toast(API.message(res, '模型登记失败')); break; }
+        await API.refreshMediaModels();
+        render();
+        toast('模型已登记进注册表');
+        break;
+      }
+      case 'model-patch': {
+        const op = value;
+        const id = t.getAttribute('data-value') || '';
+        const patch = op === 'default' ? { isDefault: true }
+          : op === 'toggle' ? { status: t.textContent?.trim() === '停用' ? 'disabled' : 'enabled' }
+          : op === 'archive' ? { status: 'archived' } : {};
+        const res = await API.patchMediaModel(id, patch);
+        if (!res.ok) { toast(API.message(res, '模型更新失败')); break; }
+        await API.refreshMediaModels();
+        render();
+        toast(op === 'default' ? '已设为该类型的默认模型' : op === 'archive' ? '模型已归档下线' : '模型状态已更新');
+        break;
+      }
+      case 'ref-file': {
+        const input = t as HTMLInputElement;
+        const file = input.files && input.files[0];
+        if (!file) break;
+        if (!API.enabled) { toast('参考上传需 LIVE 数据源（mock 环境仅演示）'); break; }
+        await liveAction(() => API.uploadFile(file), (res) => `参考文件已上传到项目文件：${String(res.data?.name || file.name)}`);
+        break;
+      }
+      case 'history-modal': openModal('revisions'); break;
+      case 'scene-edit': openModal('scene-edit', { episode: value }); break;
+      case 'scene-edit-submit': {
+        ev.preventDefault();
+        const data = new FormData(t as HTMLFormElement);
+        const episode = String(data.get('episode') || '');
+        const body = String(data.get('body') || '').trim();
+        if (!API.enabled) { closeModal(); toast('已保存场次草稿（mock）'); break; }
+        await liveAction(() => API.saveSceneDraft(episode, 'script', body), () => '场次草稿已保存为新的剧本草稿（不继承已采用素材）');
+        closeModal();
+        break;
+      }
+      case 'sync-assets': {
+        if (!API.enabled) { toast('已同步未生成镜头（mock）'); break; }
+        const ep = M.episodes.find((e) => e.id === (S.episodeId || '')) || M.episodes[0];
+        const board = M.shots[0] && M.shots[0].board;
+        if (!ep || !board) { toast('暂无已采用的分镜版本可同步'); break; }
+        await liveAction(() => API.shotStructure(ep.id, board, 'add', 0), () =>
+          '已提交镜头结构同步：服务端将基于当前分镜创建新草稿版本');
+        break;
+      }
+      case 'episode-new': {
+        if (!API.enabled) { toast('已新建剧集草稿（mock）'); break; }
+        const title = `第 ${M.episodes.length + 1} 集`;
+        await liveAction(() => API.createEpisode(title), () => `已创建剧集草稿「${title}」（写入数据库）`);
+        break;
+      }
+      case 'bulk-select': S.bulkMode = !S.bulkMode; if (!S.bulkMode) S.bulkSelection = []; render(); break;
+      case 'bulk-toggle': {
+        const sel = S.bulkSelection || [];
+        S.bulkSelection = sel.includes(value) ? sel.filter((x) => x !== value) : [...sel, value];
+        render();
+        break;
+      }
+      case 'bulk-generate': {
+        const sel = S.bulkSelection || [];
+        if (!sel.length) break;
+        const first = M.episodes.find((e) => e.id === sel[0]);
+        S.quoteScope = first ? `批量 ${sel.length} 集 · 起始 第 ${first.number} 集` : `批量 ${sel.length} 集`;
+        S.quoteCount = sel.length;
+        openModal('quote');
+        break;
+      }
+      case 'shot-edit': openModal('shot-edit', { index: Number(value) }); break;
+      case 'shot-edit-submit': {
+        ev.preventDefault();
+        const data = new FormData(t as HTMLFormElement);
+        const index = Number(data.get('index'));
+        const description = String(data.get('description') || '').trim();
+        const shot = M.shots.find((x) => x.index === index);
+        if (!API.enabled || !shot) { closeModal(); toast('已保存新分镜草稿（mock）'); break; }
+        const episodeId = (M.episodes.find((e) => e.id === (S.episodeId || '')) || M.episodes[0] || {}).id || '';
+        await liveAction(() => API.call('POST', API.projectPath(`/production/episodes/${encodeURIComponent(episodeId)}/shot-edit`),
+          { parent: shot.board, shot: index, description, prompt: description, seconds: shot.seconds, framing: shot.framing }), () =>
+          '镜头描述已保存为新的分镜草稿（不继承已采用素材）');
+        closeModal();
+        break;
+      }
+      case 'shot-move': {
+        if (!API.enabled) { toast('已生成重排草稿（mock）'); break; }
+        const [idx, dir] = String(value).split(':');
+        const shot = M.shots.find((x) => x.index === Number(idx));
+        const episodeId = (M.episodes.find((e) => e.id === (S.episodeId || '')) || M.episodes[0] || {}).id || '';
+        const boardId = shot ? shot.board || '' : '';
+        if (!shot || !episodeId || !boardId) break;
+        await liveAction(() => API.shotStructure(episodeId, boardId, dir as 'up' | 'down', Number(idx)), () =>
+          `已${dir === 'up' ? '上移' : '下移'}镜头并创建新的分镜草稿版本`);
+        break;
+      }
+      case 'task-retry': {
+        if (!API.enabled) { toast('已按供应商任务 ID 重试（mock）'); break; }
+        await liveAction(() => API.mediaJobAction(value, 'retry'), () => '已提交任务重试（服务端按供应商任务 ID 处理）');
+        break;
+      }
+      case 'task-reconcile': {
+        if (!API.enabled) { toast('已标记为待核对（mock）'); break; }
+        await liveAction(() => API.mediaJobAction(value, 'reconcile'), () => '已提交对账请求（服务端核对供应商任务状态）');
+        break;
+      }
+      case 'add-entity': openModal('entity-new'); break;
+      case 'entity-new-submit': {
+        ev.preventDefault();
+        const data = new FormData(t as HTMLFormElement);
+        const kind = String(data.get('kind') || 'character');
+        const name = String(data.get('name') || '').trim();
+        if (!name) { toast('请填写实体名称'); break; }
+        if (!API.enabled) { closeModal(); toast('已打开新增资产表单（mock）'); break; }
+        await liveAction(() => API.addEntity(kind, name, String(data.get('description') || '').trim()), () =>
+          `已创建实体「${name}」（写入数据库）`);
+        closeModal();
+        break;
+      }
+      case 'credit-buy': {
+        if (!API.enabled) { toast('mock 环境不执行真实购买'); break; }
+        await liveAction(() => API.purchaseCredits(value), (res) =>
+          `购买成功：+${res.data?.granted} 积分入账，余额 ${res.data?.balance}`);
+        renderTopNav();
+        break;
+      }
+      case 'credit-subscribe': {
+        if (!API.enabled) { toast('mock 环境不执行真实订阅'); break; }
+        await liveAction(() => API.subscribePlan(value), (res) =>
+          `订阅成功：本月 +${res.data?.granted} 积分入账，余额 ${res.data?.balance}`);
+        renderTopNav();
+        break;
+      }
+      case 'account-email': openModal('account-email'); break;
+      case 'account-email-submit': {
+        ev.preventDefault();
+        const data = new FormData(t as HTMLFormElement);
+        const res = await API.changeEmail(String(data.get('currentPassword') || ''), String(data.get('email') || ''));
+        if (!res.ok) { toast(API.message(res, '邮箱修改失败')); break; }
+        closeModal(); render(); toast(`邮箱已更新为 ${res.data?.email}`);
+        break;
+      }
+      case 'team-invite': openModal('team-invite'); break;
+      case 'team-invite-submit': {
+        ev.preventDefault();
+        const data = new FormData(t as HTMLFormElement);
+        const email = String(data.get('email') || '').trim();
+        const role = String(data.get('role') || 'viewer');
+        if (!email) { toast('请填写成员邮箱'); break; }
+        if (!API.enabled) { closeModal(); toast('已复制邀请链接（mock）'); break; }
+        await liveAction(() => API.teamInvite(email, role), () => `成员 ${email} 已加入工作区（角色 ${role}）`);
+        closeModal(); render();
+        break;
+      }
       case 'import-book':
         toast(API && API.enabled ? '导入原文请前往业务页 /books/new（原型只读书库接口）' : '已打开书籍导入（mock）'); break;
       case 'book-detail': {
@@ -778,13 +1212,17 @@ import type { ApiResult, Shot, TakeKind } from './types.js';
       case 'confirm-quote': {
         const count = Number(value || 4), cost = count * 16;
         const scope = t.dataset.scope || '第 1 集 · 镜头 1–4', kind = t.dataset.kind || 'image';
+        /* 报价弹窗内的模型选择：先读取再关弹窗；空 = 项目设置/注册表默认 */
+        const modelSelect = document.querySelector('select[name="quoteModel"]') as HTMLSelectElement | null;
+        const chosenModel = modelSelect ? modelSelect.value : '';
         if (API.enabled) {
           closeModal();
-          await liveAction(() => API.confirmQuote({ count, scope, kind }), (res) => {
+          await liveAction(() => API.confirmQuote({ count, scope, kind, model: chosenModel || undefined }), (res) => {
             const d = res.data || {}, id = String((res.batch && res.batch.id) || '').slice(0, 8);
+            const model = String((res.preview && res.preview.model) || chosenModel || '默认模型');
             return d.created
-              ? `服务端已创建批次 ${id}：扣费 ${res.batch.credits} 积分，创建 ${d.jobsCreated} 个任务`
-              : `重复确认返回原批次 ${id}，未重复扣费`;
+              ? `服务端已创建批次 ${id}（模型 ${model}）：扣费 ${res.batch.credits} 积分，创建 ${d.jobsCreated} 个任务`
+              : `重复确认返回原批次 ${id}（模型 ${model}），未重复扣费`;
           });
           break;
         }
@@ -798,7 +1236,7 @@ import type { ApiResult, Shot, TakeKind } from './types.js';
         }
         const batch = 'batch-' + String(Object.keys(S.quoteBatches).length + 1).padStart(3, '0');
         M.credits -= cost;
-        M.tasks.unshift({ id: 'job-' + Math.random().toString(16).slice(2, 6), label: '批量生成 · ' + batch, episode: 1, shot: 1, status: 'running', percent: 12, time: '刚刚', model: 'Seedance 2.5' });
+        M.tasks.unshift({ id: 'job-' + Math.random().toString(16).slice(2, 6), label: '批量生成 · ' + batch, episode: 1, shot: 1, status: 'running', percent: 12, time: '刚刚', model: chosenModel ? '所选模型' : '默认模型' });
         S.quoteBatches[key] = batch;
         closeModal(); toast(`已确认 ${count} 次生成，批次 ${batch}，消耗 ${cost} 积分（mock）`); render(); break;
       }
@@ -844,6 +1282,28 @@ import type { ApiResult, Shot, TakeKind } from './types.js';
         closeModal(); render(); toast('已另存为草稿：原采用仍返回 409，未产生部分写入'); break;
       case 'revision-read': openModal('history', value); break;
       case 'publish-modal': openModal('publish'); break;
+      case 'publish-submit': {
+        ev.preventDefault();
+        const form = t as HTMLFormElement;
+        const fd = new FormData(form);
+        const [episodeId, exportId] = (String(fd.get('sourceExport') || '')).split(':');
+        const payload = {
+          workTitle: String(fd.get('workTitle') || '').trim(),
+          episode: String(fd.get('episode') || '').trim(),
+          synopsis: String(fd.get('synopsis') || '').trim(),
+          scriptDescription: String(fd.get('scriptDescription') || '').trim(),
+          publish: true,
+          projectId: API.projectId || undefined,
+          episodeId: episodeId || undefined,
+          exportId: exportId || undefined,
+        };
+        if (API.enabled) {
+          if (!(await liveAction(() => API.submitShowcase(payload), () => '投稿已提交')).ok) break;
+          closeModal(); go('#/my-work');
+          break;
+        }
+        closeModal(); toast('投稿表单已提交（mock）'); go('#/my-work'); break;
+      }
       case 'take-modal': { const [i, k] = value.split(':'); openModal('take', { index: Number(i), kind: k }); break; }
       case 'adopt-take': {
         const [i, k, asset, version] = value.split(':');
@@ -942,7 +1402,8 @@ import type { ApiResult, Shot, TakeKind } from './types.js';
         toast('已局部同步选中镜头：其他剪辑、音频与字幕保留（mock）'); break;
       case 'wf-remix':
         if (API.enabled) {
-          const tpl = ((S.live && S.live.templates) || [])[0];
+          const list = ((S.live && S.live.templates) || []);
+          const tpl = list.find((x: any) => x.id === value) || list[0];
           if (!tpl) { toast('服务端暂无制作模板，需先导入模板后再 Remix'); break; }
           await liveAction(() => API.remixTemplate(tpl.id), (res) =>
             `服务端 Remix 成功：模板 ${String(res.data.id).slice(0, 8)} 复用计数 +1`);
@@ -1020,7 +1481,9 @@ import type { ApiResult, Shot, TakeKind } from './types.js';
     if (event.target instanceof Element) selectLocale(event.target.closest<HTMLElement>('[data-locale]')?.dataset.locale);
   });
   document.addEventListener('change', (event) => {
-    if (event.target instanceof HTMLSelectElement && event.target.hasAttribute('data-locale-select')) selectLocale(event.target.value);
+    if (event.target instanceof HTMLSelectElement && event.target.hasAttribute('data-locale-select')) { selectLocale(event.target.value); return; }
+    /* 文件选择等 change 事件同样走统一 action 分发（ref-file / upload-script 等，仅限目标自带 action） */
+    if (event.target instanceof HTMLElement && event.target.matches('[data-action]')) void handleAction(event);
   });
   document.addEventListener('submit', handleAction);
   document.addEventListener('input', (ev) => {

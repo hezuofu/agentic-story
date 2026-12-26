@@ -22,6 +22,8 @@ npm start -w @agentic-box/theater
 
 密码文件应位于仓库外，内容为至少 12 个字符的密码。默认地址为 `http://127.0.0.1:4100`。如调整 `PORT` 或绑定 `STORY_HOST`，可用 `STORY_ORIGIN` 声明浏览器实际使用的同源地址。
 
+工作台支持简体中文和英文。可在登录页、账号菜单或「设置 → 界面语言」切换。默认使用简体中文，浏览器保存当前选择，切换时会重新加载页面。前端界面文案由 `frontend/src/messages.ts` 中的 i18next 资源管理。项目名称、剧本、提示词和字幕等制作内容按原文显示。
+
 生产提供 `DATABASE_URL`、`NODE_ENV=production` 和 HTTPS `STORY_ORIGIN`，通过 TLS 反向代理暴露应用。设置好数据库及代理后，先用账号命令创建个人工作区。已有书籍库的升级见 [迁移说明](db/migrations/README.md)。
 
 浏览器会话通过 HttpOnly Cookie 鉴权。`GET /api/projects` 列出当前工作区的项目，`GET /api/projects/:id` 查询项目，`POST /api/projects` 接受 JSON `name` 并写入审计。写请求携带与 `STORY_ORIGIN` 一致的 `Origin`。
@@ -108,3 +110,6 @@ Remove-Item Env:STORY_TEST_LIVE_WRITING
 选用一种已配置的文本模型运行即可；`compatible` 已用 Agnes 验证，`anthropic` 默认由协议和取消回归覆盖。此测试会发起真实模型请求（可能计费），只发送固定测试文本，使用隔离的内存数据库，检查流式回复、工具生成的待审核稿件和历史恢复。常规测试默认跳过此项。
 
 验收真实媒体失败恢复时，先设置 `STORY_MEDIA_*` 和 `STORY_IMAGE_MODEL`，再设置 `$env:STORY_TEST_LIVE_MEDIA = '1'` 并运行 `npm test -w @agentic-box/theater -- tests/media-live.test.ts`。该测试要求供应商拒绝未认证请求；随后使用正常凭据重试同一任务，生成一张图片并用 FFprobe 验证。请求可能计费，结束后清除测试开关。
+## 数据库升级
+
+表约束、历史数据保留规则与部署核对事项见[制作数据完整性与升级](../docs/architecture/schema-integrity.md)。

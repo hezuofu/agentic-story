@@ -22,20 +22,25 @@ import type { AppState, BoardEdge, BoardNode } from './types.js';
     ['Audio', '音频', 1, 'pink'],
   ];
 
-  const shuffleSkills = [
-    ['AI Comic Drama Opening Hook Design', 'skill-05'],
-    ['High-Energy Screen Transition Ads', 'skill-01'],
-    ['Visual Geography Lessons in English', 'skill-09'],
-  ];
+  /* 推荐技能来自数据库技能目录（story_skills），每次 Shuffle 轮换一批 */
+  function shuffledSkills(): Array<[string, string]> {
+    const skills = M().skills;
+    if (!skills.length) return [['AI Comic Drama Opening Hook Design', 'skill-05']];
+    const seed = S().shuffleSeed || 0;
+    return [0, 1, 2].map((i) => {
+      const skill = skills[(seed * 3 + i) % skills.length];
+      return [skill.name, 'skill-05'] as [string, string];
+    });
+  }
 
   /* 画布预置节点：文本 / 图片 / 视频 / 音频，与实测「自由组合图文视频」一致 */
   const presetNodes: BoardNode[] = [
     { id: 'n1', x: 44, y: 62, w: 236, kind: 'text', label: 'Script / Text', title: '主题剧本 · 逝去日子', dot: 'green',
       body: '跟拍《逝去日子》「十个」主题\n## 主题\n城市清晨、旧楼道与一封信。\n镜头跟随人物穿过三处场景，最后停在门口的对视。' },
     { id: 'n2', x: 330, y: 30, w: 212, kind: 'image', label: 'Character Four Views', title: '林歌 · 角色四视图', dot: 'purple', img: 'asset-07' },
-    { id: 'n3', x: 592, y: 44, w: 236, kind: 'video', label: 'Reference to generate video', title: '开场跟拍 · 参考视频', dot: 'blue', img: 'show-05', dur: '0:08', model: 'Agnes Video 2.5 Flash' },
+    { id: 'n3', x: 592, y: 44, w: 236, kind: 'video', label: 'Reference to generate video', title: '开场跟拍 · 参考视频', dot: 'blue', img: 'show-05', dur: '0:08', model: '默认模型' },
     { id: 'n4', x: 98, y: 322, w: 230, kind: 'image', label: 'Image', title: '场景设定 · 旧楼道', dot: 'cyan', img: 'show-12' },
-    { id: 'n5', x: 378, y: 306, w: 258, kind: 'video', label: 'Video Generation', title: 'S01-02 · 门口的对视', dot: 'green', img: 'show-03', dur: '0:05', status: '进行中 64%', model: 'Seedance 2.5' },
+    { id: 'n5', x: 378, y: 306, w: 258, kind: 'video', label: 'Video Generation', title: 'S01-02 · 门口的对视', dot: 'green', img: 'show-03', dur: '0:05', status: '进行中 64%', model: '默认模型' },
     { id: 'n6', x: 686, y: 320, w: 214, kind: 'audio', label: 'Voice clone', title: '小满 · 声音克隆 v2', dot: 'orange',
       body: '旁白 + 环境氛围 + 固定人声\n采样：小满_对白_01.wav' },
   ];
@@ -87,6 +92,7 @@ import type { AppState, BoardEdge, BoardNode } from './types.js';
   type BoardState = AppState & {
     boardNodes: BoardNode[]; boardEdges: BoardEdge[]; boardSelection: string | null;
     canvasKey?: string; canvasId?: string; canvasRevision?: number; canvasSaveState?: 'saved' | 'saving' | 'conflict' | 'error';
+    canvasRuns?: any[]; canvasProposals?: any[]; canvasRunNotice?: string; canvasDirty?: boolean;
   };
   function resetBoard(s: BoardState, key: string) {
     s.canvasKey = key;
@@ -95,6 +101,7 @@ import type { AppState, BoardEdge, BoardNode } from './types.js';
     s.boardSelection = null;
     s.canvasRevision = 0;
     s.canvasSaveState = 'saved';
+    s.canvasDirty = false;
   }
   function ensureBoard(key?: string): BoardState {
     const s = S() as BoardState;
@@ -116,12 +123,14 @@ import type { AppState, BoardEdge, BoardNode } from './types.js';
       s.boardEdges = Array.isArray(record.edges) ? record.edges.map((e: BoardEdge) => [...e] as BoardEdge) : [];
       s.boardSelection = null;
       s.canvasSaveState = 'saved';
+      s.canvasDirty = false;
     } else {
       // 服务端尚无画布内容：保留起始节点草稿，但绑定到当前画布 ID，避免误写主画布
       s.canvasKey = key;
       s.canvasId = key.split(':')[1] || 'main';
       s.canvasRevision = 0;
       s.canvasSaveState = 'saved';
+      s.canvasDirty = false;
     }
   }
   function setCanvasSaveState(state: BoardState['canvasSaveState'], revision?: number) {
@@ -134,6 +143,15 @@ import type { AppState, BoardEdge, BoardNode } from './types.js';
       el.setAttribute('data-state', state || 'saved');
     });
   }
+  function setCanvasRuntime(runs: any[], proposals: any[], notice?: string) {
+    const s = S() as BoardState;
+    s.canvasRuns = runs || [];
+    s.canvasProposals = proposals || [];
+    if (notice !== undefined) s.canvasRunNotice = notice;
+  }
+  const PROPOSAL_STATE: Record<string, string> = {
+    proposed: '待批准', executed: '已执行', rejected: '已拒绝', failed: '失败',
+  };
   function selectNode(id: string | null) { ensureBoard().boardSelection = id || null; }
   function addNode(title: string, x: number, y: number) {
     const s = ensureBoard();
@@ -172,7 +190,7 @@ import type { AppState, BoardEdge, BoardNode } from './types.js';
     ];
     return html`<div class="cv-home">
       <aside class="cv-home-side">
-        <div class="cv-home-side-top"><span class="cv-projects-menu">All Projects ▾</span><button class="cv-collapse" data-action="toast" data-value="已折叠项目侧栏（mock）" aria-label="折叠">▯</button></div>
+        <div class="cv-home-side-top"><span class="cv-projects-menu">All Projects ▾</span><button class="cv-collapse" data-action="canvas-sidebar" aria-label="折叠">▯</button></div>
         <button class="cv-new-work" data-action="canvas-new-work">✎ &nbsp;New Work</button>
         <div class="cv-home-list">
           ${canvasEntries().map((p, i) => `<a class="cv-home-item${i === 0 ? ' active' : ''}" href="#/canvas/project/${esc(p.id)}">
@@ -187,9 +205,9 @@ import type { AppState, BoardEdge, BoardNode } from './types.js';
           <textarea name="prompt" rows="4" placeholder="Upload reference materials and enter text to freely combine images, text, videos, and more for dynamic creations. For example: @Image1 mimics the movements in @Video1"></textarea>
           <div class="cv-composer-bar">
             <div class="cv-chips">
-              <button type="button" class="cv-chip round" data-action="toast" data-value="已打开参考素材上传（mock）" title="添加参考素材">+</button>
-              ${chips.map(([label, v]) => `<button type="button" class="cv-chip" data-action="toast" data-value="已选择 ${esc(v)}（mock）">${label} <span class="cv-caret">▾</span></button>`).join('')}
-              <button type="button" class="cv-chip round" data-action="toast" data-value="输入 @ 引用画布节点（mock）" title="引用节点">@</button>
+              <label type="button" class="cv-chip round" data-action="ref-upload" title="添加参考素材">${API.enabled ? html`<input type="file" data-action="ref-file" hidden>` : ''}+</label>
+              ${chips.map(([label, v]) => `<button type="button" class="cv-chip" data-action="canvas-chip" data-value="${esc(v)}">${label} <span class="cv-caret">▾</span></button>`).join('')}
+              <button type="button" class="cv-chip round" data-action="canvas-chip" data-value="@ " title="引用节点">@</button>
             </div>
             <button class="cv-send" type="submit" aria-label="开始创作">↑</button>
           </div>
@@ -239,8 +257,12 @@ import type { AppState, BoardEdge, BoardNode } from './types.js';
       <button class="cv-tab-add" data-action="canvas-tab-new" title="新建画布">+</button>
       <button class="cv-tab-act" data-action="canvas-tab-rename" data-value="${esc(activeCanvasId())}" title="重命名画布">✎</button>
       <button class="cv-tab-act" data-action="canvas-tab-delete" data-value="${esc(activeCanvasId())}" title="删除画布">✕</button>
+      <button class="cv-tab-act" data-action="canvas-run-workflow" title="运行整图（自动解析上游依赖）">⚡</button>
+      <button class="cv-tab-act" data-action="canvas-proposals-refresh" title="刷新 Agent 提案">✦</button>
       <span class="cv-save-state" data-state="${esc(s.canvasSaveState || 'saved')}">● 已保存 r${s.canvasRevision || 0}</span>
+      ${s.canvasRunNotice ? html`<span class="cv-run-notice">${esc(s.canvasRunNotice)}</span>` : ''}
     </div>` : '';
+    const nodeRuns = (s.canvasRuns || []).filter((r: any) => r.node_id === sel?.id);
     const dock = sel ? html`<div class="cv-dock">
       <div class="cv-dock-head"><span class="cv-node-dot d-${sel.dot || 'green'}"></span><b>Node Parameters</b>
         <button class="icon-btn-sm" data-action="canvas-node-deselect" title="取消选中">✕</button></div>
@@ -254,9 +276,31 @@ import type { AppState, BoardEdge, BoardNode } from './types.js';
         ${sel.adopt ? html`<div><label>采纳目标</label><b class="accent">${esc(refLabel(sel.adopt))}</b></div>` : ''}
         ${sel.status ? html`<div><label>状态</label><b class="accent">${esc(sel.status)}</b></div>` : ''}
       </div>
+      ${API.enabled ? html`<button class="btn btn-primary btn-sm" style="width:100%" data-action="canvas-run-node" data-value="${esc(sel.id)}">⚡ 运行此节点（含上游）</button>` : ''}
+      ${API.enabled && nodeRuns.length ? html`<div class="cv-takes">
+        <div class="cv-takes-head">生成历史 · ${nodeRuns.length} Take</div>
+        ${nodeRuns.slice(0, 5).map((r: any) => html`<div class="cv-take" data-take-id="${esc(r.id)}">
+          <div class="cv-take-top"><b class="num">#${Number(r.take_no) || 0}</b><span${r.status === 'failed' ? ' class="cv-take-fail"' : ''}>${r.status === 'completed' ? '已完成' : '失败'}</span></div>
+          <p class="cv-take-sum">${esc(r.summary || '')}</p>
+          ${r.status === 'completed' ? html`<button class="btn btn-ghost btn-sm" data-action="canvas-take-select" data-value="${esc(r.id)}" data-node="${esc(sel.id)}">采用此 Take</button>` : ''}
+        </div>`).join('')}
+      </div>` : ''}
       <p class="cv-dock-tip">Enter / Space 选中 · 方向键移动 · Delete 删除 · Esc 取消</p>
       <button class="btn btn-ghost btn-sm" style="width:100%" data-action="canvas-node-delete">删除节点</button>
       ${API.enabled && !sel.adopt ? html`<button class="btn btn-primary btn-sm" style="width:100%;margin-top:8px" data-action="canvas-adopt" data-value="${esc(sel.id)}">采纳回项目</button>` : ''}</div>` : '';
+    const proposals = (s.canvasProposals || []).slice(0, 3);
+    const proposalPanel = API.enabled && proposals.length ? html`<div class="cv-proposals">
+      ${proposals.map((p: any) => html`<div class="cv-proposal-card${p.state === 'proposed' ? ' proposed' : ''}" data-proposal-id="${esc(p.id)}">
+        <div class="cv-proposal-head"><b>✦ 画布 Agent 提案</b><span class="cv-proposal-state">${esc(PROPOSAL_STATE[p.state] || p.state)}</span></div>
+        <p class="cv-proposal-goal">${esc(p.goal)}</p>
+        <div class="cv-proposal-meta num">${(p.steps || []).length} 步 · 预计 ${Number(p.estimated_credits) || 0} 积分（本地执行） · 基线 r${Number(p.expected_revision) || 0}</div>
+        ${p.state === 'proposed' ? html`<div class="cv-proposal-acts">
+          <button class="btn btn-primary btn-sm" data-action="canvas-proposal-decision" data-value="${esc(p.id)}" data-decision="approved">批准执行</button>
+          <button class="btn btn-ghost btn-sm" data-action="canvas-proposal-decision" data-value="${esc(p.id)}" data-decision="rejected">拒绝</button>
+        </div>` : ''}
+        ${p.state === 'executed' && p.results?.length ? html`<div class="cv-proposal-result small muted">工具结果回传：${esc(p.results.map((r: any) => r.label || r.tool).join('、'))}</div>` : ''}
+      </div>`).join('')}
+    </div>` : '';
     return html`<div class="canvas-page cv-board">
       <div class="canvas-side cv-side">
         <div class="canvas-side-head"><a class="back" href="#/canvas">←</a><span class="pname" title="${esc(p.name)}">${esc(p.name)}</span><span class="cv-side-ico">▯</span></div>
@@ -270,7 +314,7 @@ import type { AppState, BoardEdge, BoardNode } from './types.js';
               <button class="icon-btn-sm" data-action="canvas-bind" data-value="${esc(r.ref)}" title="${esc(r.ref)}">→</button></div>`).join('')
           : html`<div class="canvas-elem"><span class="small muted">项目暂无实体或分镜镜头</span></div>`}</div>` : ''}
         <div class="cv-shuffle"><div class="cv-shuffle-head"><span class="small muted">Shuffle</span><button class="icon-btn-sm" data-action="canvas-shuffle" title="换一批">⤨</button></div>
-          ${shuffleSkills.map(([name, img], i) => `<button class="cv-shuffle-item" data-action="canvas-skill" data-value="${i}">
+          ${shuffledSkills().map(([name, img], i) => `<button class="cv-shuffle-item" data-action="canvas-skill" data-value="${esc(name)}">
             <span class="cv-shuffle-thumb"><div class="art">${art(img)}</div></span><span class="grow">${esc(name)}</span></button>`).join('')}</div>
         <div class="canvas-side-foot"><button class="btn btn-quiet btn-sm" style="width:100%" data-action="assistant-open">▭ New Chat</button><p class="muted small">Each Skill starts a new chat</p></div>
       </div>
@@ -282,13 +326,14 @@ import type { AppState, BoardEdge, BoardNode } from './types.js';
           <div class="cv-hint">✦ Double-click canvas to freely create nodes · ${API.enabled ? '服务端持久化 · ' : ''}${nodes.length} nodes / ${s.boardEdges.length} edges</div>
         </div>
         ${dock}
+        ${proposalPanel}
         <form class="cv-agent-bar" data-action="canvas-agent"><span class="cv-agent-spark">✦</span>
-          <input name="msg" placeholder='Start creating, or use "@" and "/" for quick references'>
+          <input name="msg" placeholder='描述画布 Agent 提案，如「新增分镜节点并连接运行」' aria-label="画布 Agent 目标">
           <button class="cv-agent-send" type="submit" aria-label="发送">↑</button></form>
-        <div class="canvas-tool-left"><button data-action="toast" data-value="网格视图">▦</button><button data-action="toast" data-value="自动布局">▥</button><button data-action="toast" data-value="语音输入">⚙</button><span class="num">60%</span></div>
-        <div class="canvas-tool-center"><button class="primary" data-action="quick-node" data-value="New Node" title="新建节点">+</button><button data-action="reset" title="重置">↺</button><button data-action="assistant-open" title="写作助理">▭</button><button data-action="toast" data-value="协作成员（mock）" title="协作">◎</button></div>
+        <div class="canvas-tool-left"><button data-action="canvas-grid" title="网格视图">▦</button><button data-action="canvas-layout" title="自动布局">▥</button><span class="num">60%</span></div>
+        <div class="canvas-tool-center"><button class="primary" data-action="quick-node" data-value="New Node" title="新建节点">+</button><button data-action="reset" title="重置">↺</button><button data-action="assistant-open" title="写作助理">▭</button><button data-action="canvas-collab" title="协作成员">◎</button></div>
       </div>
-      <div class="canvas-top-right"><button class="btn btn-ghost btn-sm" data-action="toast" data-value="分享链接已复制">↗ Share</button>
+      <div class="canvas-top-right"><button class="btn btn-ghost btn-sm" data-action="canvas-share">↗ Share</button>
         <a class="btn btn-ghost btn-sm" href="#/canvas/publish">Publish Short Drama</a>
         <button class="btn btn-primary btn-sm" data-action="assistant-open">✦ Agent</button></div>
     </div>`;
@@ -296,6 +341,10 @@ import type { AppState, BoardEdge, BoardNode } from './types.js';
 
   /* ============ My Work / 发布作品 ============ */
   function renderCanvasPublish() {
+    const live = S().live || {};
+    const canvases: any[] = live.canvases || [];
+    const current = canvases.find((c) => c.id === activeCanvasId());
+    const isPublic = Boolean(current?.is_public);
     return html`<div class="page cv-publish">
         <div class="cv-publish-head"><a class="back" href="#/canvas/project/${defaultCanvasId()}">←</a>
         <div><h1>My Work</h1><p class="muted small">Publish your work, and outstanding creations will receive exclusive exposure on the homepage</p></div></div>
@@ -314,7 +363,7 @@ import type { AppState, BoardEdge, BoardNode } from './types.js';
           <label class="cv-field"><span class="cv-field-label">Synopsis <span class="accent">*</span></span><textarea rows="4" placeholder="一句话讲清故事" maxlength="200"></textarea><span class="cv-count num">0/200</span></label>
           <label class="cv-field"><span class="cv-field-label">Script Description</span><textarea rows="4" placeholder="补充创作说明、风格与镜头设计"></textarea></label>
           <label class="cv-field"><span class="cv-field-label">Related Canvas</span><select>${canvasEntries().map((p) => html`<option>${esc(p.name)}</option>`).join('')}</select></label>
-          <div class="cv-public"><div><b>Public Canvas</b><p class="muted small">公开后可在 Pavo.Show 首页获得额外曝光</p></div><button class="switch on" data-action="canvas-public" aria-label="公开画布"></button></div>
+          <div class="cv-public"><div><b>Public Canvas</b><p class="muted small">公开后可在 Pavo.Show 首页获得额外曝光，状态保存到画布记录</p></div><button class="switch${isPublic ? ' on' : ''}" data-action="canvas-public" aria-checked="${isPublic}" aria-label="公开画布"></button></div>
           <div class="row" style="margin-top:20px"><a class="btn btn-ghost btn-sm" href="#/canvas/project/${defaultCanvasId()}">返回画布</a>
             <button class="btn btn-primary btn-sm" style="margin-left:auto" data-action="canvas-publish-submit">Publish Short Drama</button></div>
         </div>
@@ -324,5 +373,5 @@ import type { AppState, BoardEdge, BoardNode } from './types.js';
   export const VIEWS_CANVAS = {
     renderCanvasHome, renderCanvasBoard, renderCanvasPublish, canvasProjects,
     canvasEntries, defaultCanvasId, activeCanvasId, setCanvasData, setCanvasSaveState,
-    ensureBoard, selectNode, addNode, moveSelected, deleteSelected, projectRefs, refLabel,
+    ensureBoard, selectNode, addNode, moveSelected, deleteSelected, projectRefs, refLabel, setCanvasRuntime,
   };

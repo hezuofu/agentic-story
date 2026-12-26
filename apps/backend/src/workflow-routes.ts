@@ -13,6 +13,9 @@ import { addBibleFact, agentPlans, approvePlan, bibleFacts, bindVoice, callMcpTo
   reviseBibleFact, savePromptVersion, skillReviews, submitSkill, templates, toggleLock, voiceSlots } from './creative.js';
 import { adoptCanvasNode, bindToCanvas, CanvasConflict, createCanvas, DEFAULT_CANVAS_ID, deleteCanvas, getCanvas, listCanvases,
   renameCanvas, saveCanvas } from './canvas.js';
+import { listCanvasRuns, runCanvasNodes, selectCanvasTake } from './canvas-runs.js';
+import { createCanvasProposal, decideCanvasProposal, listCanvasProposals } from './canvas-agent.js';
+import { ensureProjectTemplates } from './business-catalog.js';
 
 const actor = (response: Response): Identity => response.locals.identity;
 const arrayOf = (value: unknown): unknown[] => Array.isArray(value) ? value : [];
@@ -38,9 +41,11 @@ export function workflowRoutes(db: Database, providerId?: string) {
       episode: text(body.episode, 120), board: text(body.board, 120),
       shots: shotList(body.shots), kinds: kindList(body.kinds),
       model: typeof body.model === 'string' ? body.model.slice(0, 120) : undefined,
-      provider: typeof body.provider === 'string' ? body.provider.slice(0, 120) : providerId,
-      unitCredits: Number.isInteger(body.unitCredits) ? Number(body.unitCredits) : undefined,
-      priceKnown: body.priceKnown !== false,
+      models: Object.fromEntries(['image', 'video', 'audio'].flatMap((kind) => {
+        const model = (body.models as Record<string, unknown> | undefined)?.[kind];
+        return typeof model === 'string' ? [[kind, model.slice(0, 120)]] : [];
+      })),
+      provider: providerId,
     };
   };
 
@@ -163,8 +168,11 @@ export function workflowRoutes(db: Database, providerId?: string) {
     const decision = request_.body?.decision === 'adopt' ? 'adopt' : 'redo';
     response.json(await localVoiceSync(db, actor(response), project(response), request_.params.entity, decision, request(response)));
   });
-  router.get(`${root}/templates`, async (_request, response) =>
-    response.json({ items: await templates(db, actor(response), project(response)) }));
+  router.get(`${root}/templates`, async (_request, response) => {
+    const identity = actor(response), id = project(response);
+    await ensureProjectTemplates(db, identity.workspace_id, id);
+    return response.json({ items: await templates(db, identity, id) });
+  });
   router.post(`${root}/templates/:templateId/remix`, async (request_, response) =>
     response.json(await remixTemplate(db, actor(response), project(response), request_.params.templateId, request(response))));
   router.get(`${root}/reviews`, async (_request, response) =>
@@ -213,9 +221,12 @@ export function workflowRoutes(db: Database, providerId?: string) {
       edges: body.edges,
     }, request(response)));
   });
-  router.patch(`${root}/canvas/:canvasId`, async (request_, response) => response.json(
-    await renameCanvas(db, actor(response), project(response), request_.params.canvasId,
-      typeof request_.body?.name === 'string' ? request_.body.name : '', request(response))));
+  router.patch(`${root}/canvas/:canvasId`, async (request_, response) => {
+    const body = request_.body ?? {};
+    response.json(await renameCanvas(db, actor(response), project(response), request_.params.canvasId,
+      typeof body.name === 'string' ? body.name : '', request(response),
+      typeof body.isPublic === 'boolean' ? body.isPublic : undefined));
+  });
   router.delete(`${root}/canvas/:canvasId`, async (request_, response) => response.json(
     await deleteCanvas(db, actor(response), project(response), request_.params.canvasId, request(response))));
 
@@ -239,6 +250,46 @@ export function workflowRoutes(db: Database, providerId?: string) {
       target: text(body.target, 200),
     }, request(response)));
   });
+
+  /* F07-05/06/13/16：节点级运行、Take 历史与采用、画布 Agent 提案（人工批准后执行） */
+  router.get(`${root}/canvas/:canvasId/runs`, async (request_, response) => response.json({ items: await listCanvasRuns(
+    db, actor(response), project(response), request_.params.canvasId,
+    typeof request_.query.node === 'string' ? request_.query.node : undefined) }));
+  router.post(`${root}/canvas/:canvasId/runs`, async (request_, response) => {
+    const body = request_.body ?? {};
+    response.status(201).json(await runCanvasNodes(db, actor(response), project(response), {
+      canvasId: request_.params.canvasId,
+      expectedRevision: Number(body.expectedRevision),
+      node: typeof body.node === 'string' ? body.node : undefined,
+      mode: body.mode === 'workflow' ? 'workflow' : 'node',
+    }, request(response)));
+  });
+  router.post(`${root}/canvas/:canvasId/takes/select`, async (request_, response) => {
+    const body = request_.body ?? {};
+    response.json(await selectCanvasTake(db, actor(response), project(response), {
+      canvasId: request_.params.canvasId,
+      expectedRevision: Number(body.expectedRevision),
+      node: text(body.node, 80),
+      runId: text(body.runId, 80),
+    }, request(response)));
+  });
+  router.get(`${root}/canvas/:canvasId/proposals`, async (request_, response) =>
+    response.json({ items: await listCanvasProposals(db, actor(response), project(response), request_.params.canvasId) }));
+  router.post(`${root}/canvas/:canvasId/proposals`, async (request_, response) => {
+    const body = request_.body ?? {};
+    response.status(201).json(await createCanvasProposal(db, actor(response), project(response), {
+      canvasId: request_.params.canvasId,
+      expectedRevision: Number(body.expectedRevision),
+      goal: text(body.goal, 800),
+      steps: arrayOf(body.steps),
+    }, request(response)));
+  });
+  router.post(`${root}/canvas/:canvasId/proposals/:proposalId/decision`, async (request_, response) =>
+    response.json(await decideCanvasProposal(db, actor(response), project(response), {
+      canvasId: request_.params.canvasId,
+      proposalId: request_.params.proposalId,
+      decision: request_.body?.decision === 'approved' ? 'approved' : 'rejected',
+    }, request(response))));
 
   const errors: ErrorRequestHandler = (error, _request, response, next) => {
     if (error instanceof BaselineConflict) return response.status(409).json({ error: error.message, changes: error.changes });

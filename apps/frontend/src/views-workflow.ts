@@ -206,6 +206,10 @@ import { API } from './api.js';
   ];
   function renderDirectorAgent() {
     const s = S(), step = s.agentStep == null ? -1 : s.agentStep;
+    const videoModels = (API.mediaModels?.profiles || []).filter((p) => p.modality === 'video' && p.status === 'enabled');
+    const defaultVideo = API.mediaModels?.defaults?.video || null;
+    const defaultName = videoModels.find((p) => p.provider_model_id === defaultVideo)?.display_name || null;
+    const modelText = defaultName ? `${esc(defaultName)}（可在报价确认时改选）` : videoModels.length ? '报价确认弹窗中选择' : '暂无视频模型（提示词页可登记）';
     return html`<div class="page wf-page">
       ${liveBar('agent', 'agent')}${liveBar('mcp', 'mcp')}
       ${pt(t('导演 Agent 与开放平台'), t('Agent 只做规划与待审草稿，人类拍板后才采用；模型渠道解耦，MCP 工具只读或进入确认流程'),
@@ -220,7 +224,7 @@ import { API } from './api.js';
         <div class="card card-pad"><h3 style="font-size:14px;margin-bottom:10px">一键出集</h3>
           <p class="muted small">把第 1 集 4 个镜头打包成一次生成请求，先展示范围 / 模型 / 数量 / 单价 / 总价，确认后才创建任务。</p>
           <div class="quote-grid" style="margin-top:14px"><div class="quote-cell"><label>范围</label><b>第 1 集 · 镜头 1–4</b></div>
-            <div class="quote-cell"><label>模型</label><b>Seedance 2.5</b></div><div class="quote-cell"><label>单价</label><b class="num">16 积分 / 次</b></div>
+            <div class="quote-cell"><label>模型</label><b>${modelText}</b><a href="#/studio/prompt" class="small" style="margin-left:6px;text-decoration:underline">${videoModels.length ? '改选' : '去登记'}</a></div><div class="quote-cell"><label>单价</label><b class="num">16 积分 / 次</b></div>
             <div class="quote-cell"><label>总价</label><b class="num">64 积分</b></div></div>
           <button class="btn btn-primary btn-sm" style="width:100%;margin-top:14px" data-action="wf-one-click">进入报价确认</button>
         </div>

@@ -5,6 +5,7 @@ import { configuredTextModel } from './text-model.js';
 import { configuredMediaProvider } from './media-provider.js';
 import { configuredMediaStore } from './media-store-s3.js';
 import { startMediaWorker } from './media.js';
+import { seedLocalCapabilities, seedRegistryDefaults } from './model-registry.js';
 import { startExportWorker } from './render.js';
 import { provisionAccount } from './accounts.js';
 
@@ -27,6 +28,8 @@ try {
   const db = await database();
   try {
     await migrate(db);
+    await seedRegistryDefaults(db);
+    await seedLocalCapabilities(db);
     if (developmentLogin) {
       const email = 'studio@localhost.test';
       if (!(await db.query('SELECT id FROM story_users WHERE email = $1', [email])).rowCount) {
